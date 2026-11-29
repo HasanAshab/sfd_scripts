@@ -1717,6 +1717,7 @@ private void TransformToPureTitan(IPlayer player, int playerId)
     mods.MeleeForceModifier *= (1f + PURE_TITAN_MELEE_FORCE_BONUS);
     mods.RunSpeedModifier *= (1f - PURE_TITAN_SPEED_PENALTY);
     mods.SprintSpeedModifier *= (1f - PURE_TITAN_SPEED_PENALTY);
+    mods.EnergyConsumptionModifier = 0f; // Infinite energy (no energy consumption)
     mods.ItemDropMode = 1;
     
     player.SetModifiers(mods);
