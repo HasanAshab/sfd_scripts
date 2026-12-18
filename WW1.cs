@@ -49,7 +49,7 @@ private const string TPL_GAME_OVER       = "gameover";
 // -----------------------------------------------------------------------------
 private readonly string[] WSTART_START_SCRIPTS = new string[] { "Real DS", "Regen", "Titan", "Ujiri ABS", "ODM Gear", "Auto Restart" };
 private readonly string[] WSTART_STOP_SCRIPTS  = new string[] { "Less TNT", "War" };
-private const string WSTART_MAP_ROTATION = "none";
+private const string WSTART_MAP_ROTATION = "A";
 private const string WSTART_MAP_CATEGORY = "Survival";
 private const string WSTART_MAP          = "Sanctuary Survival";
 
@@ -59,7 +59,7 @@ private const string WSTART_MAP          = "Sanctuary Survival";
 // -----------------------------------------------------------------------------
 private readonly string[] WSTOP_START_SCRIPTS = new string[] { "Less TNT", "War", "Real DS", "Regen", "Titan", "Ujiri ABS", "ODM Gear", "Auto Restart"};
 private readonly string[] WSTOP_STOP_SCRIPTS  = new string[] {};
-private const string WSTOP_MAP_ROTATION = "random";
+private const string WSTOP_MAP_ROTATION = "D";
 private const string WSTOP_MAP_CATEGORY = "Versus";
 private const string WSTOP_MAP          = "Storage";
 
