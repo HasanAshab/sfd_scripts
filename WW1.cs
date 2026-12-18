@@ -291,7 +291,7 @@ public void OnTeamConvert(float elapsed)
 
     foreach (IPlayer player in Game.GetPlayers())
     {
-        if (player == null || player.IsRemoved) continue;
+        if (player == null || player.IsRemoved || player.GetTeam() == TEAM_CONVERT_TO) continue;
         PlayerTeam team = player.GetTeam();
         if (team == TEAM_CONVERT_FROM_A || team == TEAM_CONVERT_FROM_B)
             player.SetTeam(TEAM_CONVERT_TO);
