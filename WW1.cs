@@ -39,7 +39,7 @@ private const string TPL_START_SCRIPT    = "startscript {0}";
 private const string TPL_STOP_SCRIPT     = "stopscript {0}";
 private const string TPL_SCRIPT_NAME     = "{0}";               // use "\"{0}\"" to wrap script names in quotes
 private const string TPL_MAP_ROTATION    = "maprotation {0}";   // VERIFY
-private const string TPL_MAP_CATEGORY    = "mapcategory {0}";   // VERIFY
+private const string TPL_MAP_CATEGORY    = "changemapcategory {0}";   // VERIFY
 private const string TPL_SET_MAP         = "map {0}";           // VERIFY
 private const string TPL_GAME_OVER       = "gameover";
 
@@ -51,7 +51,7 @@ private readonly string[] WSTART_START_SCRIPTS = new string[] { "Real DS", "Rege
 private readonly string[] WSTART_STOP_SCRIPTS  = new string[] { "Less TNT", "War" };
 private const string WSTART_MAP_ROTATION = "none";
 private const string WSTART_MAP_CATEGORY = "Survival";
-private const string WSTART_MAP          = "Sanctuary";
+private const string WSTART_MAP          = "Sanctuary Survival";
 
 
 // -----------------------------------------------------------------------------
@@ -75,7 +75,7 @@ private const bool WAVE_LOGIC_REQUIRES_MATCHING_MAP = true;
 private const int        TEAM_CONVERT_DELAY_MS = 100;
 private const PlayerTeam TEAM_CONVERT_FROM_A   = PlayerTeam.Team1;
 private const PlayerTeam TEAM_CONVERT_FROM_B   = PlayerTeam.Team2;
-private const PlayerTeam TEAM_CONVERT_TO       = PlayerTeam.Team4;
+private const PlayerTeam TEAM_CONVERT_TO       = PlayerTeam.Team1;
 
 // Camera focus (step 8)
 private const int CAMERA_UPDATE_INTERVAL_MS     = 200;
