@@ -11,7 +11,7 @@
 //      1. input is disabled for every player
 //      2. every living winner aims at the sky and fires 3 shots
 //         (a pistol is given first if the player has no handgun)
-//      3. when that is finished every living loser starts crouching
+//      3. when that is finished every living loser enters infinite death kneel
 //      4. input is never re-enabled for the rest of that match
 // ============================================================================
 
@@ -32,7 +32,7 @@ private const float  DECLARATION_START_DELAY_MS = 0f;      // wait after /shesh 
 
 private const int PHASE_WAIT   = 0;   // waiting for living players to exist / optional start delay
 private const int PHASE_SALUTE = 1;   // winners are firing into the sky
-private const int PHASE_DONE   = 2;   // losers are crouching, everything stays locked
+private const int PHASE_DONE   = 2;   // losers are death kneeling, everything stays locked
 
 private Events.UpdateCallback m_updateCallback;
 private Events.UserMessageCallback m_messageCallback;
@@ -170,7 +170,7 @@ private void UpdateDeclaration(float elapsed)
             break;
 
         case PHASE_DONE:
-            // Losers that show up after the sequence also end up crouching.
+            // Losers that show up after the sequence also end up death kneeling.
             CrouchLosers(players);
             break;
     }
@@ -274,7 +274,7 @@ private bool SaluteFinished()
     return true;
 }
 
-// ---- step 2: losers crouch, then everything stays as is --------------------
+// ---- step 2: losers death kneel infinitely, then everything stays as is ----
 
 private void BeginCrouch(IPlayer[] players)
 {
@@ -291,7 +291,7 @@ private void CrouchLosers(IPlayer[] players)
         if (m_crouchedIds.Contains(player.UniqueID)) continue;
 
         player.ClearCommandQueue();
-        player.AddCommand(new PlayerCommand(PlayerCommandType.StartCrouch));
+        player.AddCommand(new PlayerCommand(PlayerCommandType.DeathKneelInfinite));
         m_crouchedIds.Add(player.UniqueID);
     }
 }
