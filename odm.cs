@@ -77,6 +77,7 @@ public class RopeController
 	// State flags
 	public bool isOnRope;
 	private bool wasWalkingPressed;
+	private bool wasCrouching;
 	private bool walkPressConsumedByCancel;
 	private bool pendingGrab;
 	private bool pulling;
@@ -388,11 +389,11 @@ public class RopeController
 		gasIndicatorHideTime = now + GAS_INDICATOR_SHOW_DURATION;
 	}
 	
-	private void UpdateGasIndicator(float now)
+	private void UpdateGasIndicator(float now, bool isCrouching)
 	{
 		if(gasIndicatorSegments != null)
 		{
-			if(now >= gasIndicatorHideTime && !isAiming)
+			if(now >= gasIndicatorHideTime && !isCrouching)
 			{
 				// Time to hide - remove all segments
 				for(int i = 0; i < GAS_BAR_SEGMENTS; i++)
@@ -575,9 +576,6 @@ public class RopeController
 				aimIndicator.SetTextScale(0.8f);
 				aimIndicator.SetTextAlignment(TextAlignment.Middle);
 				aimIndicator.SetTextColor(new Color(255, 255, 255));
-				
-				// Show gas indicator when entering aim mode
-				ShowGasIndicator(now);
 			}
 		}
 
@@ -878,11 +876,19 @@ public class RopeController
 			diveRollPowerupActive = false;
 		}
 
+		// Show gas indicator when player crouches/sits
+		bool isCrouchingNow = !ply.IsDead && ply.IsCrouching;
+		if(isCrouchingNow && !wasCrouching)
+		{
+			ShowGasIndicator(now);
+		}
+
 		// Update gas indicator position/visibility
-		UpdateGasIndicator(now);
+		UpdateGasIndicator(now, isCrouchingNow);
 
 		SyncPlayerState(now, shouldHaveProtection);
 		wasWalkingPressed = isWalkingNow;
+		wasCrouching = isCrouchingNow;
 	}
 
 	// Called from the script-level OnObjectTerminated handler for every destroyed
