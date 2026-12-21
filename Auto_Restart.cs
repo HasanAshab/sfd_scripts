@@ -1,6 +1,7 @@
 // CoopGameOver - Automatically restarts the game when no human players remain
 
 private bool gameOverTriggered = false;
+private bool timeLimitTriggered = false;
 private float gameStartTime = 0;
 private const float EARLY_DEATH_WINDOW = 10000; // 10 seconds in milliseconds
 
@@ -8,6 +9,10 @@ public void OnStartup()
 {
     // Record game start time
     gameStartTime = Game.TotalElapsedGameTime;
+    
+    // Reset time limit flag and clear time limit at the start of every match
+    timeLimitTriggered = false;
+    Game.RunCommand("/TIMELIMIT 0");
     
     // Initialize shared storage early to avoid potential freezing
     IScriptStorage storage = Game.GetSharedStorage("SuperDSCoopSync");
@@ -73,9 +78,9 @@ public void CheckForHumanPlayers(TriggerArgs args)
         }
     }
         
-    bool hasHumanPlayers = false;
+    int aliveHumanCount = 0;
     
-    // Get all players and check if any are human (not bots)
+    // Get all players and count how many are human (not bots) and alive
     IPlayer[] players = Game.GetPlayers();
     
     foreach (IPlayer player in players)
@@ -83,13 +88,12 @@ public void CheckForHumanPlayers(TriggerArgs args)
         // Check if player is not a bot and is alive
         if (!player.IsBot && !player.IsDead)
         {
-            hasHumanPlayers = true;
-            break;
+            aliveHumanCount++;
         }
     }
 
     // If no human players exist, restart the game
-    if (!hasHumanPlayers && players.Length > 0)
+    if (aliveHumanCount == 0 && players.Length > 0)
     {
         gameOverTriggered = true;
         
@@ -97,7 +101,12 @@ public void CheckForHumanPlayers(TriggerArgs args)
         Game.ShowPopupMessage("No human players remaining. Restarting game...");
         Game.RunCommand("slowmo 0");
         Game.RunCommand("gameover");
-       
+    }
+    // If only one human player is alive, set the match time limit once
+    else if (aliveHumanCount == 1 && !timeLimitTriggered)
+    {
+        timeLimitTriggered = true;
+        Game.RunCommand("/TIMELIMIT 80");
     }
 }
 
