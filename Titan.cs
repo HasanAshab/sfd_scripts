@@ -4811,9 +4811,8 @@ private void DisableTitanInput(IPlayer titan)
         return; // Already disabled
     }
     
-    // Set input to ReadOnly mode: player can't perform actions but input is registered
-    // This allows key presses to be detected (e.g., walk key for detach) while preventing actions
-    titan.SetInputMode(PlayerInputMode.ReadOnly);
+    // Disable input
+    titan.SetInputEnabled(false);
     titanInputDisabled[titanId] = true;
 }
 
@@ -4829,10 +4828,10 @@ private void EnableTitanInput(IPlayer titan)
         return; // We didn't disable it
     }
     
-    // Re-enable input to normal Enabled mode
+    // Re-enable input
     if (!titan.IsRemoved)
     {
-        titan.SetInputMode(PlayerInputMode.Enabled);
+        titan.SetInputEnabled(true);
     }
     titanInputDisabled[titanId] = false;
 }
