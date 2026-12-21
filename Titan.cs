@@ -3014,7 +3014,7 @@ public void OnPlayerDamage(IPlayer player, PlayerDamageArgs args)
             }
         }
     }
-    else if (args.DamageType == PlayerDamageEventType.Melee)
+    else if (args.DamageType == PlayerDamageEventType.Melee || args.DamageType == PlayerDamageEventType.Other)
     {
         IPlayer attacker = Game.GetPlayer(args.SourceID);
         if (attacker != null)
