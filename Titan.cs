@@ -3671,12 +3671,12 @@ public void OnUpdate(float elapsed)
                 // Update speed based on shuriken count
                 BeastTitanUpdateSpeed(player, playerId);
                 
+                // Shuriken regeneration for all Beast Titans (1 shuriken every 7 seconds)
+                BeastTitanShurikenRegen(player, playerId, currentTime);
+                
                 // Bot AI: action decision and behavior
                 if (player.IsBot)
                 {
-                    // Shuriken regeneration for bots (1 shuriken every 7 seconds)
-                    BeastBotShurikenRegen(player, playerId, currentTime);
-                    
                     BeastTitanBotUpdate(player, playerId, currentTime);
                 }
                 
@@ -7617,25 +7617,26 @@ private void ShatterBeastRock(BeastRockState r, Vector2 at, Vector2 impactVel)
 // ============================================================
 
 /// <summary>
-/// Give Beast Titan bots 1 shuriken every 7 seconds
+/// Give Beast Titans 1 shuriken every 7 seconds (both bots and humans)
 /// </summary>
-private void BeastBotShurikenRegen(IPlayer bot, int botId, float currentTime)
+private void BeastTitanShurikenRegen(IPlayer player, int playerId, float currentTime)
 {
     float lastGiveTime;
-    if (!beastTitanBotLastShurikenGiveTime.TryGetValue(botId, out lastGiveTime))
+    if (!beastTitanBotLastShurikenGiveTime.TryGetValue(playerId, out lastGiveTime))
     {
         // First time - initialize
-        beastTitanBotLastShurikenGiveTime[botId] = currentTime;
+        beastTitanBotLastShurikenGiveTime[playerId] = currentTime;
         return;
     }
     
     // Check if 7 seconds have passed
     if (currentTime - lastGiveTime >= BEAST_BOT_SHURIKEN_REGEN_INTERVAL)
     {
-        BeastTitanAddShurikenOrReserve(bot, botId, 1);
-        if (rnd.Next(100) < 10)
-            bot.GiveWeaponItem(WeaponItem.FIREAMMO);
-        beastTitanBotLastShurikenGiveTime[botId] = currentTime;
+        BeastTitanAddShurikenOrReserve(player, playerId, 1);
+        // 10% chance to give fire ammo (bots only)
+        if (player.IsBot && rnd.Next(100) < 10)
+            player.GiveWeaponItem(WeaponItem.FIREAMMO);
+        beastTitanBotLastShurikenGiveTime[playerId] = currentTime;
     }
 }
 
@@ -7646,18 +7647,48 @@ private void BeastTitanBotUpdate(IPlayer bot, int botId, float currentTime)
 {
     Vector2 botPos = bot.GetWorldPosition();
     
-    // 1) A throw sequence is running: do NOT touch the bot at all
+    // If bot is burning, cancel any active throw and release control
+    bool isBurning = bot.IsBurningInferno || bot.IsBurning;
+    
+    // 1) A throw sequence is running: check for burning or completion
     float lockUntil;
     if (beastTitanBotThrowLockUntil.TryGetValue(botId, out lockUntil))
     {
-        if (currentTime < lockUntil) return; // Sequence still running
-        
-        // Sequence finished - clean up once and continue to decision logic
-        beastTitanBotThrowLockUntil.Remove(botId);
-        bot.ClearCommandQueue();
-        bot.SetInputEnabled(true);
-        beastTitanBotMode[botId] = BeastBotMode.None;
-        // Fall through to decision logic below
+        // If burning, cancel the throw sequence immediately
+        if (isBurning)
+        {
+            beastTitanBotThrowLockUntil.Remove(botId);
+            bot.ClearCommandQueue();
+            bot.SetInputEnabled(true);
+            beastTitanBotMode[botId] = BeastBotMode.None;
+            bot.SetBotBehaviorActive(true);
+            // Fall through to allow bot to handle burning by itself
+        }
+        else if (currentTime < lockUntil)
+        {
+            return; // Sequence still running
+        }
+        else
+        {
+            // Sequence finished - clean up once and continue to decision logic
+            beastTitanBotThrowLockUntil.Remove(botId);
+            bot.ClearCommandQueue();
+            bot.SetInputEnabled(true);
+            beastTitanBotMode[botId] = BeastBotMode.None;
+            // Fall through to decision logic below
+        }
+    }
+    
+    // Don't start new actions if burning - let bot handle it naturally
+    if (isBurning)
+    {
+        // Make sure bot is in control
+        if (!bot.IsInputEnabled)
+        {
+            bot.SetInputEnabled(true);
+            bot.SetBotBehaviorActive(true);
+        }
+        return;
     }
     
     // 2) Find closest enemy
@@ -7776,6 +7807,10 @@ private void BeastBotEnterPickup(IPlayer bot, int botId)
 /// </summary>
 private void BeastBotStartThrow(IPlayer bot, int botId, Vector2 botPos, IPlayer enemy, float currentTime)
 {
+    // Don't start throw if bot is burning
+    if (bot.IsBurningInferno || bot.IsBurning)
+        return;
+    
     // If already in Throw mode, do not restart the sequence
     BeastBotMode currentBotMode;
     if (beastTitanBotMode.TryGetValue(botId, out currentBotMode) && currentBotMode == BeastBotMode.Throw)
