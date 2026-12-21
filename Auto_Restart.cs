@@ -106,7 +106,7 @@ public void CheckForHumanPlayers(TriggerArgs args)
     else if (aliveHumanCount == 1 && !timeLimitTriggered)
     {
         timeLimitTriggered = true;
-        Game.RunCommand("/TIMELIMIT 80");
+        Game.RunCommand("/TIMELIMIT 60");
     }
 }
 
