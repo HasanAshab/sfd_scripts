@@ -3047,7 +3047,7 @@ public void OnPlayerDamage(IPlayer player, PlayerDamageArgs args)
         if (args.Damage > 0f)
         {
             PlayerModifiers titanMods = player.GetModifiers();
-            float energyDrainMultiplier = (args.DamageType == PlayerDamageEventType.Other) ? 1.5f : 1.0f;
+            float energyDrainMultiplier = (args.DamageType == PlayerDamageEventType.Other) ? 2.5f : 1.0f;
             float energyDrain = args.Damage * ARMORED_SHIELD_ENERGY_DRAIN_RATIO * energyDrainMultiplier;
             titanMods.CurrentEnergy = Math.Max(0f, titanMods.CurrentEnergy - energyDrain);
             player.SetModifiers(titanMods);
