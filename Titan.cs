@@ -4372,7 +4372,7 @@ private void CheckArmoredTitanRush(IPlayer player, int playerId, float currentTi
         
         // Apply damage
         float damage = ARMORED_RUSH_DAMAGE_BASE * titanMods.MeleeDamageDealtModifier;
-        target.DealDamage(damage, armoredTitanId);
+        target.DealDamage(damage, playerId);
     }
     
     // Check all objects for collisions and throw them
