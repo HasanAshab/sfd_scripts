@@ -2703,42 +2703,85 @@ private void HandleJawTitanClawAttack(IPlayer jawTitan, int jawTitanId, IPlayer 
     
     int victimId = victim.UniqueID;
     
+    // Check if victim is Armored Titan with armor ON - armor blocks claw damage
+    bool isArmoredWithArmorOn = titanPlayers.ContainsKey(victimId) && 
+                                 titanPlayers[victimId] == TitanType.Armored &&
+                                 armoredTitanArmorOn.ContainsKey(victimId) && 
+                                 armoredTitanArmorOn[victimId];
+    
+    if (isArmoredWithArmorOn)
+    {
+        // Check if claw attack is from front (armor blocks front attacks)
+        int attackerFacing = jawTitan.FacingDirection;
+        int victimFacing = victim.FacingDirection;
+        
+        // Front attack = attacker and victim facing opposite directions
+        bool isFrontAttack = (attackerFacing != victimFacing);
+        
+        if (isFrontAttack)
+        {
+            // Armor blocks the claw attack - drain energy instead
+            PlayerModifiers jawMods = jawTitan.GetModifiers();
+            float baseDamage = JAW_CLAW_BASE_DAMAGE * jawMods.MeleeDamageDealtModifier;
+            
+            // Get facing for damage calculation
+            int storedVictimFacing = playerFacingDirections.ContainsKey(victimId) ? 
+                                    playerFacingDirections[victimId] : victimFacing;
+            bool isBackstab = (attackerFacing == storedVictimFacing);
+            float damageMultiplier = isBackstab ? JAW_CLAW_BACK_MULTIPLIER : JAW_CLAW_FRONT_MULTIPLIER;
+            float totalDamage = baseDamage * damageMultiplier;
+            
+            // Drain energy from armored titan
+            PlayerModifiers titanMods = victim.GetModifiers();
+            float energyDrain = totalDamage * ARMORED_SHIELD_ENERGY_DRAIN_RATIO;
+            titanMods.CurrentEnergy = Math.Max(0f, titanMods.CurrentEnergy - energyDrain);
+            victim.SetModifiers(titanMods);
+            
+            // Play armor block sound
+            Vector2 victimPos = victim.GetWorldPosition();
+            Game.PlaySound("HitShield", victimPos);
+            Game.PlayEffect(EffectName.Block, victimPos);
+            
+            return; // No damage dealt
+        }
+    }
+    
     // Get victim's facing direction (stored before hit to prevent instant turn-around exploitation)
-    int victimFacing = playerFacingDirections.ContainsKey(victimId) ? 
+    int victimFacingStored = playerFacingDirections.ContainsKey(victimId) ? 
                       playerFacingDirections[victimId] : 
                       victim.FacingDirection;
     
-    int attackerFacing = jawTitan.FacingDirection;
+    int attackerFacing2 = jawTitan.FacingDirection;
     
     // Determine if this is a backstab (same facing direction = attacking from behind)
-    bool isBackstab = (attackerFacing == victimFacing);
+    bool isBackstab2 = (attackerFacing2 == victimFacingStored);
     
     // Calculate damage
-    PlayerModifiers jawMods = jawTitan.GetModifiers();
-    float baseDamage = JAW_CLAW_BASE_DAMAGE * jawMods.MeleeDamageDealtModifier;
-    float damageMultiplier = isBackstab ? JAW_CLAW_BACK_MULTIPLIER : JAW_CLAW_FRONT_MULTIPLIER;
-    float totalDamage = baseDamage * damageMultiplier;
+    PlayerModifiers jawMods2 = jawTitan.GetModifiers();
+    float baseDamage2 = JAW_CLAW_BASE_DAMAGE * jawMods2.MeleeDamageDealtModifier;
+    float damageMultiplier2 = isBackstab2 ? JAW_CLAW_BACK_MULTIPLIER : JAW_CLAW_FRONT_MULTIPLIER;
+    float totalDamage2 = baseDamage2 * damageMultiplier2;
     
     // Get victim's health before damage
     PlayerModifiers victimMods = victim.GetModifiers();
     float healthBeforeDamage = victimMods.CurrentHealth;
     
     // Deal damage
-    victim.DealDamage(totalDamage);
+    victim.DealDamage(totalDamage2);
     
     // Play sound based on attack type
-    Vector2 victimPos = victim.GetWorldPosition();
-    if (isBackstab)
+    Vector2 victimPos2 = victim.GetWorldPosition();
+    if (isBackstab2)
     {
-        Game.PlaySound("KatanaDraw", victimPos);
+        Game.PlaySound("KatanaDraw", victimPos2);
     }
     else
     {
-        Game.PlaySound("MacheteDraw", victimPos);
+        Game.PlaySound("MacheteDraw", victimPos2);
     }
     
     // Check if victim should be gibbed (took more than 30% extra damage beyond max HP)
-    float overkillDamage = totalDamage - healthBeforeDamage;
+    float overkillDamage = totalDamage2 - healthBeforeDamage;
     float overkillThreshold = victimMods.MaxHealth * JAW_CLAW_GIB_THRESHOLD;
     
     if (victim.IsDead && overkillDamage > overkillThreshold)
@@ -3800,22 +3843,61 @@ private void CheckJawTitanHuntDamage(IPlayer jawTitan, int jawTitanId, float cur
     
     if (currentTime >= jawTitanHuntDamageTime[jawTitanId])
     {
+        int victimId = victim.UniqueID;
+        
+        // Check if victim is Armored Titan with armor ON - armor blocks hunt damage
+        bool isArmoredWithArmorOn = titanPlayers.ContainsKey(victimId) && 
+                                     titanPlayers[victimId] == TitanType.Armored &&
+                                     armoredTitanArmorOn.ContainsKey(victimId) && 
+                                     armoredTitanArmorOn[victimId];
+        
+        if (isArmoredWithArmorOn)
+        {
+            // Check if hunt is from front (armor blocks front attacks)
+            int attackerFacing = jawTitan.FacingDirection;
+            int victimFacing = victim.FacingDirection;
+            
+            // Front attack = attacker and victim facing opposite directions
+            bool isFrontAttack = (attackerFacing != victimFacing);
+            
+            if (isFrontAttack)
+            {
+                // Armor blocks the hunt damage - drain energy instead
+                PlayerModifiers jawMods = jawTitan.GetModifiers();
+                float damagePerInterval = GRAB_DAMAGE_BASE * jawMods.MeleeDamageDealtModifier * (GRAB_DAMAGE_MULTIPLIER * 2.5f);
+                
+                // Drain energy from armored titan
+                PlayerModifiers titanMods = victim.GetModifiers();
+                float energyDrain = damagePerInterval * ARMORED_SHIELD_ENERGY_DRAIN_RATIO;
+                titanMods.CurrentEnergy = Math.Max(0f, titanMods.CurrentEnergy - energyDrain);
+                victim.SetModifiers(titanMods);
+                
+                // Play armor block sound
+                Vector2 victimPos = victim.GetWorldPosition();
+                Game.PlaySound("HitShield", victimPos);
+                
+                // Update next damage time
+                jawTitanHuntDamageTime[jawTitanId] = currentTime + GRAB_DAMAGE_INTERVAL;
+                return; // No damage dealt
+            }
+        }
+        
         // Calculate damage (2.5x as grab damage)
-        PlayerModifiers jawMods = jawTitan.GetModifiers();
-        float damagePerInterval = GRAB_DAMAGE_BASE * jawMods.MeleeDamageDealtModifier * (GRAB_DAMAGE_MULTIPLIER * 2.5f);
+        PlayerModifiers jawMods2 = jawTitan.GetModifiers();
+        float damagePerInterval2 = GRAB_DAMAGE_BASE * jawMods2.MeleeDamageDealtModifier * (GRAB_DAMAGE_MULTIPLIER * 2.5f);
         
         // Check victim health before dealing damage
         PlayerModifiers victimMods = victim.GetModifiers();
-        bool willDie = victimMods.CurrentHealth <= damagePerInterval;
+        bool willDie = victimMods.CurrentHealth <= damagePerInterval2;
         
         // Deal damage
-        victim.DealDamage(damagePerInterval);
+        victim.DealDamage(damagePerInterval2);
         
         // Play blood effect on victim (only once per second)
         if (currentTime >= jawTitanHuntBloodEffectTime[jawTitanId])
         {
-            Vector2 victimPos = victim.GetWorldPosition();
-            Game.PlayEffect(EffectName.Blood, victimPos);
+            Vector2 victimPos2 = victim.GetWorldPosition();
+            Game.PlayEffect(EffectName.Blood, victimPos2);
             jawTitanHuntBloodEffectTime[jawTitanId] = currentTime + GRAB_BLOOD_EFFECT_INTERVAL;
         }
         
@@ -4742,21 +4824,59 @@ private void CheckTitanGrabDamage(IPlayer titan, int titanId)
         // Apply damage if it's time
         if (currentTime >= grabData.NextDamageTime)
         {
+            int victimId = grabData.Victim.UniqueID;
+            
+            // Check if victim is Armored Titan with armor ON - armor blocks grab damage
+            bool isArmoredWithArmorOn = titanPlayers.ContainsKey(victimId) && 
+                                         titanPlayers[victimId] == TitanType.Armored &&
+                                         armoredTitanArmorOn.ContainsKey(victimId) && 
+                                         armoredTitanArmorOn[victimId];
+            
+            if (isArmoredWithArmorOn)
+            {
+                // Check if grab is from front (armor blocks front attacks)
+                int attackerFacing = titan.FacingDirection;
+                int victimFacing = grabData.Victim.FacingDirection;
+                
+                // Front attack = attacker and victim facing opposite directions
+                bool isFrontAttack = (attackerFacing != victimFacing);
+                
+                if (isFrontAttack)
+                {
+                    // Armor blocks the grab damage - drain energy instead
+                    float damagePerInterval = GRAB_DAMAGE_BASE * grabData.TitanMeleeDamage * GRAB_DAMAGE_MULTIPLIER;
+                    
+                    // Drain energy from armored titan
+                    PlayerModifiers titanMods = grabData.Victim.GetModifiers();
+                    float energyDrain = damagePerInterval * ARMORED_SHIELD_ENERGY_DRAIN_RATIO;
+                    titanMods.CurrentEnergy = Math.Max(0f, titanMods.CurrentEnergy - energyDrain);
+                    grabData.Victim.SetModifiers(titanMods);
+                    
+                    // Play armor block sound
+                    Vector2 victimPos = grabData.Victim.GetWorldPosition();
+                    Game.PlaySound("HitShield", victimPos);
+                    
+                    // Update next damage time
+                    grabData.NextDamageTime = currentTime + GRAB_DAMAGE_INTERVAL;
+                    return; // No damage dealt
+                }
+            }
+            
             // Calculate damage: 7 * titanMeleeDamage * 0.15 per 50ms
-            float damagePerInterval = GRAB_DAMAGE_BASE * grabData.TitanMeleeDamage * GRAB_DAMAGE_MULTIPLIER;
+            float damagePerInterval2 = GRAB_DAMAGE_BASE * grabData.TitanMeleeDamage * GRAB_DAMAGE_MULTIPLIER;
             
             // Check victim health before dealing damage
             PlayerModifiers victimMods = grabData.Victim.GetModifiers();
-            bool willDie = victimMods.CurrentHealth <= damagePerInterval;
+            bool willDie = victimMods.CurrentHealth <= damagePerInterval2;
             
             // Deal damage
-            grabData.Victim.DealDamage(damagePerInterval);
+            grabData.Victim.DealDamage(damagePerInterval2);
             
             // Pure Titan health restoration: heal for half the damage dealt
             if (titanPlayers.ContainsKey(titanId) && titanPlayers[titanId] == TitanType.Pure)
             {
                 PlayerModifiers titanMods = titan.GetModifiers();
-                float healAmount = damagePerInterval;
+                float healAmount = damagePerInterval2;
                 titanMods.CurrentHealth = Math.Min(titanMods.MaxHealth, titanMods.CurrentHealth + healAmount);
                 titan.SetModifiers(titanMods);
             }
@@ -4764,8 +4884,8 @@ private void CheckTitanGrabDamage(IPlayer titan, int titanId)
             // Play blood effect on victim (only once per second)
             if (currentTime >= grabData.NextBloodEffectTime)
             {
-                Vector2 victimPos = grabData.Victim.GetWorldPosition();
-                Game.PlayEffect(EffectName.Blood, victimPos);
+                Vector2 victimPos2 = grabData.Victim.GetWorldPosition();
+                Game.PlayEffect(EffectName.Blood, victimPos2);
                 grabData.NextBloodEffectTime = currentTime + GRAB_BLOOD_EFFECT_INTERVAL;
             }
             
@@ -4773,14 +4893,14 @@ private void CheckTitanGrabDamage(IPlayer titan, int titanId)
             if (willDie && grabData.Victim.IsDead)
             {
                 // Track this gib for power extraction (only if victim has humanoid titan power)
-                int victimId = grabData.Victim.UniqueID;
-                if (assignedTitanPowers.ContainsKey(victimId))
+                int victimId2 = grabData.Victim.UniqueID;
+                if (assignedTitanPowers.ContainsKey(victimId2))
                 {
-                    TitanType victimPower = assignedTitanPowers[victimId];
+                    TitanType victimPower = assignedTitanPowers[victimId2];
                     // Only track if victim had humanoid power and killer is Pure Titan (currently transformed)
                     if (victimPower != TitanType.Pure && titanPlayers.ContainsKey(titanId) && titanPlayers[titanId] == TitanType.Pure)
                     {
-                        gibbedByPureTitan[victimId] = titanId;
+                        gibbedByPureTitan[victimId2] = titanId;
                         Game.ShowChatMessage("Pure Titan grab gib detected! Victim: " + grabData.Victim.Name, Color.Yellow);
                     }
                 }
