@@ -6157,7 +6157,7 @@ private void CartTitanUpdateOffensive(IPlayer player, int playerId, float curren
     Vector2 aimDirection = new Vector2(player.FacingDirection * cosAngle, sinAngle);
     
     // ATTACK fire: drain energy per bullet and spawn projectile (can fire while adjusting aim / block held)
-    bool attackHeld = player.KeyPressed(VirtualKey.ATTACK);
+    bool attackHeld = !player.IsBot && player.KeyPressed(VirtualKey.ATTACK);
     float fireInterval = isSniper ? 1500f : 40f;
     bool canFire = attackHeld &&
         (!cartTitanLastBulletFireTime.ContainsKey(playerId) || currentTime - cartTitanLastBulletFireTime[playerId] >= fireInterval);
@@ -6754,33 +6754,6 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
         return; // Wall/ground in the way!
     }
     
-    // Friendly-fire check: abort if an ally is between muzzle and enemy
-    bool friendlyInWay = false;
-    PlayerTeam botTeam = bot.GetTeam();
-    foreach (IPlayer ally in Game.GetPlayers())
-    {
-        if (ally == null || ally.IsDead || ally.IsRemoved) continue;
-        if (ally.UniqueID == botId || ally.UniqueID == targetEnemy.UniqueID) continue;
-        PlayerTeam at = ally.GetTeam();
-        if (botTeam != PlayerTeam.Independent && at != botTeam) continue;
-        
-        Vector2 allyPos = ally.GetWorldPosition();
-        Vector2 toAlly = allyPos - muzzlePos;
-        float dotAlly = toAlly.X * aimDir.X + toAlly.Y * aimDir.Y;
-        if (dotAlly <= 0f) continue; // ally behind gun
-        float dotEnemy = (enemyPos - muzzlePos).X * aimDir.X + (enemyPos - muzzlePos).Y * aimDir.Y;
-        if (dotAlly >= dotEnemy) continue; // ally beyond enemy
-        
-        Vector2 rejection = new Vector2(toAlly.X - aimDir.X * dotAlly, toAlly.Y - aimDir.Y * dotAlly);
-        float perpDist = (float)Math.Sqrt(rejection.X * rejection.X + rejection.Y * rejection.Y);
-        if (perpDist <= 12f)
-        {
-            friendlyInWay = true;
-            break;
-        }
-    }
-    if (friendlyInWay) return;
-    
     // Apply accuracy spread if accuracy < 100%
     if (CRT_BOT_FIRE_ACCURACY < 1f && rnd.NextDouble() > CRT_BOT_FIRE_ACCURACY)
     {
@@ -6789,6 +6762,8 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
         float sinS = (float)Math.Sin(spread);
         aimDir = new Vector2(aimDir.X * cosS - aimDir.Y * sinS, aimDir.X * sinS + aimDir.Y * cosS);
     }
+    
+    if (CrtBotShotWouldHitAlly(bot, muzzlePos, aimDir, isSniper)) return;
     
     // Fire & play sound!
     cartTitanLastBulletFireTime[botId] = currentTime;
@@ -6818,6 +6793,73 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     
     crtMods.CurrentEnergy = Math.Max(0f, crtMods.CurrentEnergy - energyCost);
     bot.SetModifiers(crtMods);
+}
+
+private const float CRT_BOT_FF_RANGE = 600f;   // how far behind the muzzle target to look for allies
+private const float CRT_BOT_FF_MARGIN = 4f;    // safety padding around each ally
+private const float CRT_BOT_FF_LEAD_SEC = 0.15f; // where a moving ally will be shortly
+
+private bool CrtBotShotWouldHitAlly(IPlayer bot, Vector2 muzzlePos, Vector2 aimDir, bool isSniper)
+{
+    // Same spread angles the gun really fires
+    float[] spreads = isSniper ? new float[] { 0f } : new float[] { -0.035f, 0f, 0.035f };
+    IPlayer[] players = Game.GetPlayers();
+
+    foreach (float angle in spreads)
+    {
+        float c = (float)Math.Cos(angle);
+        float s = (float)Math.Sin(angle);
+        Vector2 dir = new Vector2(aimDir.X * c - aimDir.Y * s, aimDir.X * s + aimDir.Y * c);
+        Vector2 end = muzzlePos + dir * CRT_BOT_FF_RANGE;
+
+        // Stop the path at the first solid map tile
+        RayCastInput wallInput = new RayCastInput(true)
+        {
+            ClosestHitOnly = true,
+            MaskBits = 0x0001,
+            FilterOnMaskBits = true
+        };
+        RayCastResult[] walls = Game.RayCast(muzzlePos, end, wallInput);
+        if (walls.Length > 0 && walls[0].Hit) end = walls[0].Position;
+
+        foreach (IPlayer ally in players)
+        {
+            if (ally == null || ally.IsDead || ally.IsRemoved || ally.UniqueID == bot.UniqueID) continue;
+
+            bool carried = cartTitanLiftedAlly.ContainsKey(bot.UniqueID) &&
+                           cartTitanLiftedAlly[bot.UniqueID] != null &&
+                           cartTitanLiftedAlly[bot.UniqueID].UniqueID == ally.UniqueID;
+            if (!carried && !IsTeammate(bot, ally)) continue;
+
+            Area box = ally.GetAABB();
+            box.Grow(CRT_BOT_FF_MARGIN);
+
+            // Check the ally now and where they are heading
+            Vector2 move = ally.GetLinearVelocity() * CRT_BOT_FF_LEAD_SEC;
+            if (CrtSegmentHitsArea(muzzlePos, end, box) ||
+                CrtSegmentHitsArea(muzzlePos - move, end - move, box))
+                return true;
+        }
+    }
+    return false;
+}
+
+private bool CrtSegmentHitsArea(Vector2 a, Vector2 b, Area box)
+{
+    float tMin = 0f, tMax = 1f;
+    return CrtClipAxis(a.X, b.X - a.X, box.Left, box.Right, ref tMin, ref tMax) &&
+           CrtClipAxis(a.Y, b.Y - a.Y, box.Bottom, box.Top, ref tMin, ref tMax);
+}
+
+private bool CrtClipAxis(float start, float delta, float min, float max, ref float tMin, ref float tMax)
+{
+    if (Math.Abs(delta) < 0.0001f) return start >= min && start <= max;
+
+    float t1 = (min - start) / delta;
+    float t2 = (max - start) / delta;
+    tMin = Math.Max(tMin, Math.Min(t1, t2));
+    tMax = Math.Min(tMax, Math.Max(t1, t2));
+    return tMin <= tMax;
 }
 
 private void CleanupCartTitanData(int playerId)
