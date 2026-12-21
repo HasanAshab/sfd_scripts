@@ -303,6 +303,9 @@ private Dictionary<int, bool> titanInputDisabled = new Dictionary<int, bool>();
 // Track victims gibbed by Pure Titan grab (for power extraction)
 private Dictionary<int, int> gibbedByPureTitan = new Dictionary<int, int>(); // victimId -> pureTitanId
 
+// Track Pure Titan bot melee action state (true = Attack 80 / Grab 20 vs Pure Titan target)
+private Dictionary<int, bool> pureTitanBotAttackingPure = new Dictionary<int, bool>();
+
 // Track Jaw Titan specific data
 private Dictionary<int, int> jawTitanPunchCount = new Dictionary<int, int>(); // Track punch count for sharp claw
 private Dictionary<int, float> jawTitanLastPunchTime = new Dictionary<int, float>(); // Track last punch time
@@ -2860,6 +2863,12 @@ public void OnPlayerDeath(IPlayer deadPlayer)
     
     int deadPlayerId = deadPlayer.UniqueID;
     
+    // Clean up Cart Titan data on death (releases any lifted ally and restores modifiers like fire immunity)
+    if (titanPlayers.ContainsKey(deadPlayerId) && titanPlayers[deadPlayerId] == TitanType.Cart)
+    {
+        CleanupCartTitanData(deadPlayerId);
+    }
+    
     Game.ShowChatMessage("OnPlayerDeath called for: " + deadPlayer.Name, Color.Cyan);
     
     // Check if this player was gibbed by a Pure Titan during grab
@@ -3617,6 +3626,11 @@ public void OnUpdate(float elapsed)
                 // Pure Titan updates
                 CheckTitanExhaustion(player, playerId);
                 CheckTitanGrabDamage(player, playerId);
+                
+                if (player.IsBot)
+                {
+                    CheckPureTitanBotMeleeActions(player, playerId);
+                }
             }
             else if (titanType == TitanType.Attack)
             {
@@ -4644,6 +4658,42 @@ private void CheckTitanExhaustion(IPlayer titan, int titanId)
     }
 }
 
+private void CheckPureTitanBotMeleeActions(IPlayer player, int playerId)
+{
+    IObject targetObj = player.GetBotTarget();
+    IPlayer targetPlayer = targetObj as IPlayer;
+    bool targetIsPureTitan = targetPlayer != null &&
+                             !targetPlayer.IsDead &&
+                             !targetPlayer.IsRemoved &&
+                             titanPlayers.ContainsKey(targetPlayer.UniqueID) &&
+                             titanPlayers[targetPlayer.UniqueID] == TitanType.Pure;
+    
+    bool lastState;
+    if (pureTitanBotAttackingPure.TryGetValue(playerId, out lastState) && lastState == targetIsPureTitan)
+        return;
+    
+    pureTitanBotAttackingPure[playerId] = targetIsPureTitan;
+    
+    BotBehaviorSet bS = player.GetBotBehaviorSet();
+    if (bS == null) return;
+    
+    BotMeleeActions meleeActions = new BotMeleeActions();
+    if (targetIsPureTitan)
+    {
+        meleeActions.Attack = 80;
+        meleeActions.Grab = 20;
+        meleeActions.Wait = 0;
+    }
+    else
+    {
+        meleeActions.Attack = 0;
+        meleeActions.Grab = 100;
+        meleeActions.Wait = 0;
+    }
+    bS.SetMeleeActionsAll(meleeActions);
+    player.SetBotBehaviorSet(bS);
+}
+
 private void CheckTitanGrabDamage(IPlayer titan, int titanId)
 {
     if (titan == null || titan.IsDead) return;
@@ -5406,6 +5456,9 @@ private void CleanupTitanData(int titanPlayerId)
     
     // Clean up Cart Titan data
     CleanupCartTitanData(titanPlayerId);
+    
+    // Clean up Pure Titan bot melee action state
+    pureTitanBotAttackingPure.Remove(titanPlayerId);
     
     // Clean up bot detach check
     botLastDetachCheck.Remove(titanPlayerId);
