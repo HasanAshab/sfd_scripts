@@ -239,6 +239,7 @@ private const float CRT_BOT_BEH_CHECK_INTERVAL   = 2500f; // How often (ms) to f
 private const float CRT_BOT_RESCUE_HP_TRIGGER     = 0.30f; // Ally HP% to trigger Rescue mode
 private const float CRT_BOT_RESCUE_HP_RELEASE     = 0.80f; // Ally HP% to leave Rescue mode
 private const float CRT_BOT_AVOID_ENEMY_RANGE     = 80f;   // Enemy detection radius for path-node avoidance
+private const float CRT_BOT_M60_RANGE             = 45f;   // Switch to M60 if an enemy is within this range (otherwise Sniper)
 private const float CRT_BOT_OFFENSIVE_FIRE_CHANCE = 0.70f; // 70% → fire, 30% → avoid
 private const float CRT_BOT_FIRE_ACCURACY         = 0.9f; // 90% accuracy (random aim spread when missing)
 private const float CRT_BOT_AIM_SPREAD_MAX        = 0.45f; // Max aim angle error (radians) at 0% accuracy
@@ -6583,31 +6584,8 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     if (targetEnemy == null)
         targetEnemy = closestEnemy;
     
-    // Determine bullet type based on enemy size modifier — locked per target, re-evaluated only on enemy change
-    int currentEnemyId = targetEnemy.UniqueID;
-    bool lockedEnemy = cartTitanBotLockedEnemy.ContainsKey(botId) && cartTitanBotLockedEnemy[botId] == currentEnemyId;
-    bool useSniper;
-    if (lockedEnemy && cartTitanBotLockedIsSniper.ContainsKey(botId))
-    {
-        useSniper = cartTitanBotLockedIsSniper[botId];
-    }
-    else
-    {
-        float enemySize = 1.0f;
-        if (titanSizes.ContainsKey(targetEnemy.UniqueID))
-            enemySize = titanSizes[targetEnemy.UniqueID];
-        else
-        {
-            PlayerModifiers em = targetEnemy.GetModifiers();
-            enemySize = em.SizeModifier;
-        }
-        float sizeMin = 0.5f; float sizeMax = 1.7f;
-        float t = MathHelper.Clamp((enemySize - sizeMin) / (sizeMax - sizeMin), 0f, 1f);
-        float m60Chance = 0.05f + t * 0.90f; // 0.05 at size=0.5, 0.95 at size=1.7
-        useSniper = rnd.NextDouble() > (double)m60Chance;
-        cartTitanBotLockedEnemy[botId] = currentEnemyId;
-        cartTitanBotLockedIsSniper[botId] = useSniper;
-    }
+    // Determine bullet type: always prefer Sniper unless an enemy is closer than CRT_BOT_M60_RANGE (then M60)
+    bool useSniper = Vector2.Distance(closestEnemy.GetWorldPosition(), botPos) > CRT_BOT_M60_RANGE;
     
     // Switch gun if needed
     bool currentSniper = cartTitanGunIsSniper.ContainsKey(botId) && cartTitanGunIsSniper[botId];
