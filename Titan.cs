@@ -351,6 +351,9 @@ private Dictionary<int, float> cartTitanBotLastBehCheck = new Dictionary<int, fl
 private Dictionary<int, bool> cartTitanBotIsAvoiding = new Dictionary<int, bool>(); // Is currently avoiding (vs firing)?
 private Dictionary<int, int> cartTitanBotLockedEnemy = new Dictionary<int, int>(); // Locked target ID for bullet-type decision
 private Dictionary<int, bool> cartTitanBotLockedIsSniper = new Dictionary<int, bool>(); // Locked bullet type for current target
+// Bots whose input was disabled by the aim code (so only that freeze is undone)
+private HashSet<int> cartTitanBotAimFrozen = new HashSet<int>();
+private const float CRT_BOT_AIM_DEADZONE = 0.03f; // radians; smaller errors don't move the pipe
 
 // Track Beast Titan specific data
 private enum BeastRockMode { Large, Small }
@@ -5526,6 +5529,7 @@ private void ToggleCartTitanForm(IPlayer player, int playerId)
     CartTitanForm newForm = (currentForm == CartTitanForm.Rescue) ? CartTitanForm.Offensive : CartTitanForm.Rescue;
     
     // Death kneel + sound as mode switch animation
+    CrtBotReleaseAimFreeze(player, playerId);
     QuickCommand(player, new PlayerCommand(PlayerCommandType.DeathKneelInfinite));
     Game.PlaySound("ShotgunReload", player.GetWorldPosition());
     
@@ -6511,6 +6515,24 @@ private void CrtBotTickRescue(IPlayer bot, int botId, float currentTime, Vector2
     }
 }
 
+private void CrtBotFreezeForAim(IPlayer bot, int botId)
+{
+    // Already disabled by something else (exhaustion, QuickCommand): leave it alone
+    if (!bot.IsInputEnabled) return;
+
+    bot.SetInputEnabled(false);
+    cartTitanBotAimFrozen.Add(botId);
+}
+
+private void CrtBotReleaseAimFreeze(IPlayer bot, int botId)
+{
+    if (!cartTitanBotAimFrozen.Remove(botId)) return;
+    if (bot == null || bot.IsRemoved || bot.IsDead) return;
+    if (titanExhausted.ContainsKey(botId) && titanExhausted[botId]) return; // stay exhausted
+
+    bot.SetInputEnabled(true);
+}
+
 /// <summary>
 /// Offensive mode bot tick: runs away from close enemies to keep distance while continuously aiming & firing at the best target.
 /// </summary>
@@ -6525,7 +6547,11 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
         orderby Vector2.Distance(p.GetWorldPosition(), botPos) ascending
         select p).ToList();
     
-    if (enemies.Count == 0) return;
+    if (enemies.Count == 0)
+    {
+        CrtBotReleaseAimFreeze(bot, botId);
+        return;
+    }
     
     IPlayer closestEnemy = enemies[0];
     
@@ -6597,7 +6623,11 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     // Turn bot to face target so gun can physically aim forward at them
     Vector2 enemyPos = targetEnemy.GetWorldPosition() + new Vector2(0f, 10f);
     Vector2 toEnemy = enemyPos - gunPos;
-    if (toEnemy == Vector2.Zero) return;
+    if (toEnemy == Vector2.Zero)
+    {
+        CrtBotReleaseAimFreeze(bot, botId);
+        return;
+    }
     
     int targetFacing = (toEnemy.X >= 0) ? 1 : -1;
     if (bot.FacingDirection != targetFacing)
@@ -6618,15 +6648,24 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     float currentAngle = cartTitanGunAimAngle.ContainsKey(botId) ? cartTitanGunAimAngle[botId] : 0f;
     float aimSpeed = isSniper ? 0.07f : 0.12f;
     float angleDiff = desiredAngle - currentAngle;
-    if (Math.Abs(angleDiff) <= aimSpeed)
+
+    if (cartTitanGunPipe.ContainsKey(botId) && Math.Abs(angleDiff) > CRT_BOT_AIM_DEADZONE)
     {
-        currentAngle = desiredAngle;
+        // Pipe has to move: stand still, then step toward the target angle
+        CrtBotFreezeForAim(bot, botId);
+
+        if (Math.Abs(angleDiff) <= aimSpeed)
+            currentAngle = desiredAngle;
+        else
+            currentAngle += Math.Sign(angleDiff) * aimSpeed;
+
+        cartTitanGunAimAngle[botId] = currentAngle;
     }
     else
     {
-        currentAngle += Math.Sign(angleDiff) * aimSpeed;
+        // Pipe is steady: the bot may move again
+        CrtBotReleaseAimFreeze(bot, botId);
     }
-    cartTitanGunAimAngle[botId] = currentAngle;
     
     // If target's actual elevation is outside physical gun arc, skip firing (can't aim that high/low)
     if (desiredElevation < CART_GUN_AIM_MIN_ANGLE || desiredElevation > CART_GUN_AIM_MAX_ANGLE)
@@ -6730,6 +6769,7 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
 
 private void CleanupCartTitanData(int playerId)
 {
+    CrtBotReleaseAimFreeze(Game.GetPlayer(playerId), playerId);
     // Reset burn modifier if titan was in Offensive form
     if (cartTitanForm.ContainsKey(playerId) && cartTitanForm[playerId] == CartTitanForm.Offensive)
     {
