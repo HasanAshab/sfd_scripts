@@ -78,6 +78,7 @@ public class RopeController
 	public bool isOnRope;
 	private bool wasWalkingPressed;
 	private bool wasCrouching;
+	private bool crouchGasShown;
 	private bool walkPressConsumedByCancel;
 	private bool pendingGrab;
 	private bool pulling;
@@ -122,8 +123,9 @@ public class RopeController
 	private const float GAS_PER_SEGMENT = GAS_MAX_CAPACITY / GAS_BAR_SEGMENTS; // ~16.67f per asterisk
 	private const float GAS_BAR_OFFSET_Y = 22f; // Height above player head
 	private const float GAS_BAR_SEGMENT_SPACING = 3f; // Space between asterisks
-	private const float GAS_INDICATOR_SHOW_DURATION = 2000f; // Show for 2 seconds
+	private const float GAS_INDICATOR_SHOW_DURATION = 500f;
 	private float gasIndicatorHideTime; // When to hide the gas indicator
+	private float crouchStartTime; // When the player started crouching
 
 	// Reused scratch buffer for the melee "is this object actually a player" check,
 	// avoids allocating a fresh int[] on every qualifying melee hit.
@@ -389,6 +391,21 @@ public class RopeController
 		gasIndicatorHideTime = now + GAS_INDICATOR_SHOW_DURATION;
 	}
 	
+	private void HideGasIndicator()
+	{
+		if(gasIndicatorSegments != null)
+		{
+			for(int i = 0; i < GAS_BAR_SEGMENTS; i++)
+			{
+				if(gasIndicatorSegments[i] != null)
+				{
+					gasIndicatorSegments[i].Remove();
+				}
+			}
+			gasIndicatorSegments = null;
+		}
+	}
+
 	private void UpdateGasIndicator(float now, bool isCrouching)
 	{
 		if(gasIndicatorSegments != null)
@@ -396,14 +413,7 @@ public class RopeController
 			if(now >= gasIndicatorHideTime && !isCrouching)
 			{
 				// Time to hide - remove all segments
-				for(int i = 0; i < GAS_BAR_SEGMENTS; i++)
-				{
-					if(gasIndicatorSegments[i] != null)
-					{
-						gasIndicatorSegments[i].Remove();
-					}
-				}
-				gasIndicatorSegments = null;
+				HideGasIndicator();
 			}
 			else
 			{
@@ -876,11 +886,26 @@ public class RopeController
 			diveRollPowerupActive = false;
 		}
 
-		// Show gas indicator when player crouches/sits
+		// Show gas indicator after crouching/sitting for GAS_INDICATOR_SHOW_DURATION,
+		// and remove it immediately on standing up.
 		bool isCrouchingNow = !ply.IsDead && ply.IsCrouching;
-		if(isCrouchingNow && !wasCrouching)
+		if(isCrouchingNow)
 		{
-			ShowGasIndicator(now);
+			if(!wasCrouching)
+			{
+				crouchStartTime = now;
+				crouchGasShown = false;
+			}
+			else if(!crouchGasShown && now - crouchStartTime >= GAS_INDICATOR_SHOW_DURATION)
+			{
+				ShowGasIndicator(now);
+				crouchGasShown = true;
+			}
+		}
+		else if(wasCrouching)
+		{
+			crouchGasShown = false;
+			HideGasIndicator();
 		}
 
 		// Update gas indicator position/visibility
