@@ -102,7 +102,13 @@ public void CheckForHumanPlayers(TriggerArgs args)
         Game.RunCommand("slowmo 0");
         Game.RunCommand("gameover");
     }
-    // If only one human player is alive, set the match time limit once
+    // More than one human alive: disable/reset time limit
+    if (aliveHumanCount > 1 && timeLimitTriggered)
+    {
+        timeLimitTriggered = false;
+        Game.RunCommand("/TIMELIMIT 0");
+    }
+    // Exactly one human alive: apply 60-second time limit
     else if (aliveHumanCount == 1 && !timeLimitTriggered)
     {
         timeLimitTriggered = true;

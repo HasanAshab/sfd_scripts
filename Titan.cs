@@ -1,4 +1,4 @@
-﻿// Titan Transformation Script
+// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -660,8 +660,16 @@ private void GiveStrengthBoostToHumanoidTitans()
             }
             else if (titanType == TitanType.Pure && !givenStartupStrengthBoost.Contains(playerId))
             {
-                // Give Streetsweeper to players without titan powers
-                player.GiveWeaponItem(WeaponItem.STREETSWEEPER);
+                // Add Streetsweeper to search items for players without titan powers
+                if (player.IsBot)
+                {
+                    BotBehaviorSet bS = player.GetBotBehaviorSet();
+                    if (bS != null)
+                    {
+                        bS.SearchItems |= SearchItems.Streetsweeper;
+                        player.SetBotBehaviorSet(bS);
+                    }
+                }
                 givenStartupStrengthBoost.Add(playerId);
             }
         }
@@ -5373,6 +5381,9 @@ private void DetachTitan(IPlayer titanPlayer, int titanPlayerId)
         int humanPlayerId = humanPlayer.UniqueID;
         NurseLink(titanPlayerId, humanPlayerId);
         
+        // Set team
+        humanPlayer.SetTeam(titanTeam);
+        
         // Set the human profile
         humanPlayer.SetProfile(humanProfile);
         
@@ -8187,6 +8198,9 @@ private bool IsUnderMeleeThreatOfTitan(IPlayer player)
 
 // ---- Tuning ----
 private const int NURSE_COUNT = 1;                  // nurses per crate
+private const float NURSE_HP_BONUS = -0.40f;        // -40% health
+private const float NURSE_SPEED_BONUS = 0.50f;      // +50% speed
+private const float NURSE_SIZE = 0.97f;             // fixed size
 private const float NURSE_DANGER_RANGE = 40f;       // enemy this close = run (also cancels a revive)
 private const float NURSE_DANGER_Y = 30f;
 private const float NURSE_REVIVE_RANGE = 12f;       // horizontal distance to start reviving
@@ -8383,6 +8397,15 @@ private void SpawnNurse(Vector2 pos, PlayerTeam team, int ownerId)
 
     // Deals no damage, even by accident
     PlayerModifiers mods = nurse.GetModifiers();
+    int baseMaxHealth = mods.MaxHealth > 0 ? mods.MaxHealth : 100;
+    int newMaxHealth = Math.Max(1, (int)(baseMaxHealth * (1f + NURSE_HP_BONUS)));
+    mods.MaxHealth = newMaxHealth;
+    mods.CurrentHealth = newMaxHealth;
+    float baseRunSpeed = mods.RunSpeedModifier > 0f ? mods.RunSpeedModifier : 1f;
+    float baseSprintSpeed = mods.SprintSpeedModifier > 0f ? mods.SprintSpeedModifier : 1f;
+    mods.RunSpeedModifier = baseRunSpeed * (1f + NURSE_SPEED_BONUS);
+    mods.SprintSpeedModifier = baseSprintSpeed * (1f + NURSE_SPEED_BONUS);
+    mods.SizeModifier = NURSE_SIZE;
     mods.MeleeDamageDealtModifier = 0f;
     mods.MeleeForceModifier = 0f;
     mods.ProjectileDamageDealtModifier = 0f;
