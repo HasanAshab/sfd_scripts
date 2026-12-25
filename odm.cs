@@ -123,7 +123,7 @@ public class RopeController
 	private const float GAS_PER_SEGMENT = GAS_MAX_CAPACITY / GAS_BAR_SEGMENTS; // ~16.67f per asterisk
 	private const float GAS_BAR_OFFSET_Y = 22f; // Height above player head
 	private const float GAS_BAR_SEGMENT_SPACING = 3f; // Space between asterisks
-	private const float GAS_INDICATOR_SHOW_DURATION = 500f;
+	private const float GAS_INDICATOR_SHOW_DURATION = 300f;
 	private float gasIndicatorHideTime; // When to hide the gas indicator
 	private float crouchStartTime; // When the player started crouching
 

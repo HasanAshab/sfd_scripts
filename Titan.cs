@@ -1,4 +1,4 @@
-// Titan Transformation Script
+﻿// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -549,7 +549,7 @@ public void OnStartup()
 
     chances.Add(boost, 90);
     chances.Add(speedboost, 80);
-    chances.Add(sweeper, 75);             
+    chances.Add(sweeper, 82);             
     Game.UpdateWeaponSpawnChances(chances);
 }
 
