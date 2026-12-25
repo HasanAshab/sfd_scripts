@@ -1,4 +1,4 @@
-// Titan Transformation Script
+﻿// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -535,19 +535,21 @@ public void OnStartup()
     const float OTHERS_SCALE = 0.7f; // 1.0 = unchanged, 0.2 = others are 5x rarer
     short boost = (short)WeaponItem.STRENGTHBOOST;
     short speedboost = (short)WeaponItem.SPEEDBOOST;
+    short sweeper = (short)WeaponItem.STREETSWEEPER;
 
     Dictionary<short, int> current = Game.GetWeaponSpawnChances();
     Dictionary<short, int> chances = new Dictionary<short, int>();
 
     foreach (KeyValuePair<short, int> kv in current)
     {
-        if (kv.Key == boost || kv.Key == speedboost || kv.Value <= 0) continue; // skip boost and disabled items
+        if (kv.Key == boost || kv.Key == speedboost || kv.Key == sweeper || kv.Value <= 0) continue;
         int scaled = (int)Math.Round(kv.Value * OTHERS_SCALE);
-        chances.Add(kv.Key, Math.Max(1, scaled)); // keep at least 1 so nothing disappears
+        chances.Add(kv.Key, Math.Max(1, scaled));
     }
 
     chances.Add(boost, 90);
     chances.Add(speedboost, 80);
+    chances.Add(sweeper, 75);             
     Game.UpdateWeaponSpawnChances(chances);
 }
 
@@ -8192,14 +8194,14 @@ private const float NURSE_REVIVE_Y = 10f;
 private const float NURSE_APPROACH_RANGE = 40f;     // last stretch is walked with a command
 private const float NURSE_REVIVE_TIME = 3000f;      // ms
 private const float NURSE_REVIVE_HEALTH = 1.0f;     // 1.0 = full HP, 0.5 = half
-private const float NURSE_THINK_INTERVAL = 200f;
+private const float NURSE_THINK_INTERVAL = 50f;
 private const float NURSE_REPATH_INTERVAL = 600f;
 private const float NURSE_GIVE_UP_TIME = 5000f;     // nobody left to save for this long = nurse dies
 
 // ---- What cancels a revive ----
-private bool NURSE_CANCEL_ON_ENEMY = true;          // false = keeps reviving with enemies close
+private bool NURSE_CANCEL_ON_ENEMY = false;          // false = keeps reviving with enemies close
 private float NURSE_CANCEL_ENEMY_RANGE = 40f;       // enemy this close cancels
-private bool NURSE_CANCEL_ON_DAMAGE = true;         // false = keeps reviving when hurt or knocked down
+private bool NURSE_CANCEL_ON_DAMAGE = false;         // false = keeps reviving when hurt or knocked down
 private float NURSE_CANCEL_DAMAGE_MIN = 1f;         // HP lost during one revive that cancels it
 
 private class NurseData
