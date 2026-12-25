@@ -366,6 +366,7 @@ private Dictionary<int, int> beastTitanFireThrows = new Dictionary<int, int>(); 
 private List<BeastRockState> beastRocks = new List<BeastRockState>(); // Active rocks
 private List<IObject> beastPendingShurikens = new List<IObject>(); // Shurikens to delete
 private float beastRockUnitsPerMeter = BEAST_ROCK_UNITS_PER_METER; // Auto-calibrated units per meter
+private float beastRockLastGameTime = 0f; // Track game time for slow motion support
 
 // Beast Titan bot AI state
 private enum BeastBotMode { None, Pickup, Throw, Flee }
@@ -498,6 +499,9 @@ public void OnStartup()
     
     // High-FPS update callback for Cart Titan aim adjusting and moving (matching odm.cs rope throw aim)
     Events.UpdateCallback.Start(CartTitanFastAimUpdate, 10, 0);
+    
+    // Beast Titan rock update with game time for slow motion support
+    Events.UpdateCallback.Start(OnBeastRockUpdate, 0); // every tick, so rocks stay smooth in slow-mo
     
     // Set up key input callback for Attack Titan abilities
     Events.PlayerKeyInputCallback.Start(OnPlayerKeyInput);
@@ -3723,7 +3727,7 @@ public void OnUpdate(float elapsed)
             else if (titanType == TitanType.Beast)
             {
                 // Beast Titan updates
-                UpdateBeastTitanRocks(elapsed);
+                // UpdateBeastTitanRocks now called via separate callback for slow-mo support
                 
                 // Manage shuriken gate: hide/restore shurikens based on energy level
                 BeastTitanManageShurikenGate(player, playerId);
@@ -7510,6 +7514,16 @@ private BeastRockState CreateBeastRockText(Vector2 pos, Vector2 vel, bool fire, 
     r.FireTimer = 0f;
     r.IsLarge = isLarge;
     return r;
+}
+
+private void OnBeastRockUpdate(float elapsed)
+{
+    // Measure game time ourselves, so slow motion scales the rocks
+    float now = Game.TotalElapsedGameTime;
+    float gameElapsed = now - beastRockLastGameTime;
+    beastRockLastGameTime = now;
+    
+    UpdateBeastTitanRocks(gameElapsed);
 }
 
 private void UpdateBeastTitanRocks(float elapsed)
