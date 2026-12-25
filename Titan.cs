@@ -1,4 +1,4 @@
-﻿// Titan Transformation Script
+// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -1665,6 +1665,9 @@ private void TransformToTitan(IPlayer player)
     // Update shared storage to notify odm.cs script
     UpdateTitanPlayersStorage();
     
+    // Snapshot titan state for Nurse Bot revival
+    NurseSnapshotTitan(player, playerId);
+    
     // Show transformation message
     string titanTypeName = "";
     if (titanType == TitanType.Pure)
@@ -2916,6 +2919,9 @@ public void OnPlayerDeath(IPlayer deadPlayer)
     
     int deadPlayerId = deadPlayer.UniqueID;
     
+    // Record body for Nurse Bot revival
+    NurseRecordTitanBody(deadPlayer);
+    
     // Clean up Cart Titan data on death (releases any lifted ally and restores modifiers like fire immunity)
     if (titanPlayers.ContainsKey(deadPlayerId) && titanPlayers[deadPlayerId] == TitanType.Cart)
     {
@@ -3171,6 +3177,10 @@ private void ExtractTitanPower(IPlayer pureTitan, int pureTitanId, IPlayer victi
     TitanType tempPureTitanPower = assignedTitanPowers.ContainsKey(pureTitanId) ? assignedTitanPowers[pureTitanId] : TitanType.Pure;
     assignedTitanPowers.Remove(pureTitanId);
     
+    // Record titan body before CleanupTitanData removes it from titanPlayers
+    NurseRecordTitanBody(pureTitan);
+    NurseStartRespawn(pureTitanId);
+    
     // Clean up all titan tracking data for this player BEFORE killing
     CleanupTitanData(pureTitanId);
     
@@ -3247,9 +3257,7 @@ private void ExtractTitanPower(IPlayer pureTitan, int pureTitanId, IPlayer victi
         }
         
         int humanPlayerId = humanPlayer.UniqueID;
-        
-        // Set team
-        humanPlayer.SetTeam(pureTitanTeam);
+        NurseLink(pureTitanId, humanPlayerId);
         
         // Set the human profile
         humanPlayer.SetProfile(humanProfile);
@@ -3373,6 +3381,8 @@ private void ExtractTitanPower(IPlayer pureTitan, int pureTitanId, IPlayer victi
             Game.ShowChatMessage(playerName + " extracted the " + powerName + " power! It will be assigned to a " + pureTitanTeam.ToString() + " teammate next match.", Color.Yellow);
             
             // Remove the temporary player from the map now that extraction is complete
+            nurseSkipCorpses.Add(pureTitanId);
+            nurseSkipCorpses.Add(humanPlayerId);
             if (humanPlayer != null && !humanPlayer.IsRemoved)
                 humanPlayer.Remove();
         }
@@ -3612,12 +3622,14 @@ public void OnUpdate(float elapsed)
     // Check power expiry (Scenario A: 2-day; Scenario B: handled at match start)
     CheckPowerExpiry(currentTime);
     HumanBotFearCleanup(currentTime);
+    NurseUpdate(currentTime);
     
     foreach (IPlayer player in allPlayers)
     {
         if (player == null || player.IsDead) continue;
         
         int playerId = player.UniqueID;
+        if (nurseIds.Contains(playerId)) continue;
         
         // Ensure humanoid titan owners get startup strength boost if not yet received
         if (assignedTitanPowers.ContainsKey(playerId) && assignedTitanPowers[playerId] != TitanType.Pure)
@@ -5280,6 +5292,10 @@ private void DetachTitan(IPlayer titanPlayer, int titanPlayerId)
         assignedTitanPowers.Remove(titanPlayerId);
     }
     
+    // Record titan body before CleanupTitanData removes it from titanPlayers
+    NurseRecordTitanBody(titanPlayer);
+    NurseStartRespawn(titanPlayerId);
+    
     // Clean up all titan tracking data for this player BEFORE killing
     CleanupTitanData(titanPlayerId);
     
@@ -5353,9 +5369,7 @@ private void DetachTitan(IPlayer titanPlayer, int titanPlayerId)
         }
         
         int humanPlayerId = humanPlayer.UniqueID;
-        
-        // Set team
-        humanPlayer.SetTeam(titanTeam);
+        NurseLink(titanPlayerId, humanPlayerId);
         
         // Set the human profile
         humanPlayer.SetProfile(humanProfile);
@@ -8162,4 +8176,574 @@ private bool IsUnderMeleeThreatOfTitan(IPlayer player)
     }
 
     return false;
+}
+
+// ============================================================
+// NURSE BOTS (from Streetsweeper crates)
+// Paste this blocks at end of the relevant parts of the script.
+// ============================================================
+
+// ---- Tuning ----
+private const int NURSE_COUNT = 1;                  // nurses per crate
+private const float NURSE_DANGER_RANGE = 40f;       // enemy this close = run (also cancels a revive)
+private const float NURSE_DANGER_Y = 30f;
+private const float NURSE_REVIVE_RANGE = 12f;       // horizontal distance to start reviving
+private const float NURSE_REVIVE_Y = 10f;
+private const float NURSE_APPROACH_RANGE = 40f;     // last stretch is walked with a command
+private const float NURSE_REVIVE_TIME = 3000f;      // ms
+private const float NURSE_REVIVE_HEALTH = 1.0f;     // 1.0 = full HP, 0.5 = half
+private const float NURSE_THINK_INTERVAL = 200f;
+private const float NURSE_REPATH_INTERVAL = 600f;
+private const float NURSE_GIVE_UP_TIME = 5000f;     // nobody left to save for this long = nurse dies
+
+// ---- What cancels a revive ----
+private bool NURSE_CANCEL_ON_ENEMY = true;          // false = keeps reviving with enemies close
+private float NURSE_CANCEL_ENEMY_RANGE = 40f;       // enemy this close cancels
+private bool NURSE_CANCEL_ON_DAMAGE = true;         // false = keeps reviving when hurt or knocked down
+private float NURSE_CANCEL_DAMAGE_MIN = 1f;         // HP lost during one revive that cancels it
+
+private class NurseData
+{
+    public int OwnerId;          // player who opened the crate
+    public int TargetId;         // corpse being approached or revived
+    public bool Commanding;      // true = AI off, driven by commands
+    public bool Reviving;
+    public float ReviveEndTime;
+    public float HealthAtStart;
+    public float NextThink;
+    public float NextMove;
+    public float NothingSince;
+}
+
+private Dictionary<int, NurseData> nurses = new Dictionary<int, NurseData>();
+private HashSet<int> nurseIds = new HashSet<int>();          // includes dead nurses
+private HashSet<int> nurseSkipCorpses = new HashSet<int>();  // bodies that must never be revived
+
+// A player gets a new ID on detach / extract / revive. These tie the IDs to one person.
+private Dictionary<int, int> nursePersonOfId = new Dictionary<int, int>();   // player ID -> person
+private Dictionary<int, int> nurseCurrentId = new Dictionary<int, int>();    // person -> newest player ID
+private HashSet<int> nurseRespawning = new HashSet<int>();                   // persons between titan and human body
+
+private class NurseTitanBody
+{
+    public TitanType Type;
+    public PlayerModifiers TitanMods;   // stats right after transforming
+    public float Size;
+    public float StrengthBoost;
+    public IProfile HumanProfile;
+    public PlayerModifiers HumanMods;
+    public BotBehavior Behavior;
+    public BotBehaviorSet BehaviorSet;
+    public IUser User;
+}
+
+private Dictionary<int, NurseTitanBody> nurseTitanSnapshots = new Dictionary<int, NurseTitanBody>(); // by titan ID
+private Dictionary<int, NurseTitanBody> nurseTitanBodies = new Dictionary<int, NurseTitanBody>();    // by body ID
+private Dictionary<int, int> nurseLastBody = new Dictionary<int, int>();                             // person -> newest body ID
+private HashSet<int> nurseRecordedDeaths = new HashSet<int>();              // removing a body later must not count again
+private HashSet<int> handledStreetsweeperCrates = new HashSet<int>();
+
+private int NursePerson(int playerId)
+{
+    int person;
+    return nursePersonOfId.TryGetValue(playerId, out person) ? person : playerId;
+}
+
+private void NurseStartRespawn(int oldId)
+{
+    nurseRespawning.Add(NursePerson(oldId));
+}
+
+private void NurseLink(int oldId, int newId)
+{
+    int person = NursePerson(oldId);
+    nursePersonOfId[newId] = person;
+    nurseCurrentId[person] = newId;
+    nurseRespawning.Remove(person);
+}
+
+// Call right after a player becomes a titan
+private void NurseSnapshotTitan(IPlayer titan, int titanId)
+{
+    NurseTitanBody snap = new NurseTitanBody();
+    snap.Type = titanPlayers[titanId];
+    snap.TitanMods = titan.GetModifiers();
+    snap.Size = titanSizes.ContainsKey(titanId) ? titanSizes[titanId] : snap.TitanMods.SizeModifier;
+    snap.StrengthBoost = titan.GetStrengthBoostTime();
+    snap.HumanProfile = originalProfiles[titanId];
+    snap.HumanMods = originalModifiers[titanId];
+    snap.Behavior = originalBotBehaviors.ContainsKey(titanId) ? originalBotBehaviors[titanId] : null;
+    snap.BehaviorSet = originalBotBehaviorSets.ContainsKey(titanId) ? originalBotBehaviorSets[titanId] : null;
+    snap.User = titan.GetUser();
+    nurseTitanSnapshots[titanId] = snap;
+}
+
+// Call for every death and detach (human or titan). The newest body replaces older ones.
+private void NurseRecordTitanBody(IPlayer player)
+{
+    int id = player.UniqueID;
+    if (nurseIds.Contains(id) || !nurseRecordedDeaths.Add(id)) return;
+    nurseLastBody[NursePerson(id)] = id;
+
+    NurseTitanBody snap;
+    if (titanPlayers.ContainsKey(id) && nurseTitanSnapshots.TryGetValue(id, out snap))
+    {
+        nurseTitanSnapshots.Remove(id);
+        nurseTitanBodies[id] = snap;
+    }
+}
+
+private bool NurseCanRevive(IPlayer corpse)
+{
+    int id = corpse.UniqueID;
+    if (nurseIds.Contains(id) || nurseSkipCorpses.Contains(id)) return false;
+
+    int person = NursePerson(id);
+    if (nurseRespawning.Contains(person)) return false;
+
+    // Never while that person is alive in any form
+    NurseTitanBody body;
+    nurseTitanBodies.TryGetValue(id, out body);
+    IUser user = body != null ? body.User : corpse.GetUser();
+    foreach (IPlayer p in Game.GetPlayers())
+    {
+        if (p == null || p.IsDead || p.IsRemoved) continue;
+        if (NursePerson(p.UniqueID) == person) return false;
+        if (user != null && !user.IsBot && p.GetUser() != null && p.UserIdentifier == user.UserIdentifier) return false;
+    }
+
+    // Only the body from the most recent death
+    int lastId;
+    if (!nurseLastBody.TryGetValue(person, out lastId) || lastId != id) return false;
+
+    if (body == null) return true; // ordinary human body
+
+    // Titan body: only if the person still holds that power
+
+    int currentId = nurseCurrentId.ContainsKey(person) ? nurseCurrentId[person] : person;
+    TitanType power;
+    if (!assignedTitanPowers.TryGetValue(currentId, out power)) power = TitanType.Pure;
+    return power == body.Type;
+}
+
+// Call once per OnUpdate
+private void NurseUpdate(float currentTime)
+{
+    CheckNurseCrates();
+
+    foreach (int nurseId in new List<int>(nurses.Keys))
+    {
+        IPlayer nurse = Game.GetPlayer(nurseId);
+        if (nurse == null || nurse.IsDead || nurse.IsRemoved)
+        {
+            nurses.Remove(nurseId);
+            continue;
+        }
+
+        NurseData data = nurses[nurseId];
+        if (currentTime < data.NextThink) continue;
+        data.NextThink = currentTime + NURSE_THINK_INTERVAL;
+
+        NurseThink(nurse, data, currentTime);
+    }
+}
+
+// A crate that a player has just activated becomes a nurse instead of a drone.
+// The game sets the crate owner and team itself on activation.
+private void CheckNurseCrates()
+{
+    foreach (IObjectStreetsweeperCrate crate in Game.GetObjects<IObjectStreetsweeperCrate>())
+    {
+        if (crate == null || crate.IsRemoved || !crate.IsActivatedAndOpening) continue;
+        if (handledStreetsweeperCrates.Contains(crate.UniqueID)) continue;
+
+        IPlayer owner = crate.GetOwnerPlayer();
+        if (owner == null) continue; // opened by the map, not a player: leave it alone
+
+        handledStreetsweeperCrates.Add(crate.UniqueID);
+        Vector2 spawnPos = crate.GetWorldPosition();
+        PlayerTeam team = crate.GetOwnerTeam();
+        crate.Remove();
+
+        for (int i = 0; i < NURSE_COUNT; i++)
+            SpawnNurse(spawnPos, team, owner.UniqueID);
+    }
+}
+
+private void SpawnNurse(Vector2 pos, PlayerTeam team, int ownerId)
+{
+    IPlayer nurse = Game.CreatePlayer(pos);
+    if (nurse == null) return;
+
+    nurse.SetTeam(team);
+    nurse.SetProfile(GetNurseProfile(team));
+    nurse.SetBotName("Nurse");
+
+    // Deals no damage, even by accident
+    PlayerModifiers mods = nurse.GetModifiers();
+    mods.MeleeDamageDealtModifier = 0f;
+    mods.MeleeForceModifier = 0f;
+    mods.ProjectileDamageDealtModifier = 0f;
+    mods.ItemDropMode = 1;
+    nurse.SetModifiers(mods);
+
+    nurse.SetBotBehavior(new BotBehavior(true, PredefinedAIType.BotA));
+    BotBehaviorSet bS = nurse.GetBotBehaviorSet();
+    bS.EliminateEnemies = false;
+    bS.MeleeUsage = false;
+    bS.MeleeWeaponUsage = false;
+    bS.RangedWeaponUsage = false;
+    bS.PowerupUsage = false;
+    bS.SearchForItems = false;
+    bS.SearchItems = 0;
+    bS.ChaseRange = 20;
+    bS.GuardRange = 9;
+    bS.ChokePointPlayerCountThreshold = 0;
+    BotMeleeActions melee = new BotMeleeActions();
+    melee.Attack = 0;
+    melee.Grab = 0;
+    melee.Wait = 100;
+    bS.SetMeleeActionsAll(melee);
+    nurse.SetBotBehaviorSet(bS);
+
+    nurse.SetCameraSecondaryFocusMode(CameraFocusMode.Ignore);
+    nurse.SetNametagVisible(false);
+    nurse.SetStatusBarsVisible(false);
+
+    nurses[nurse.UniqueID] = new NurseData { OwnerId = ownerId };
+    nurseIds.Add(nurse.UniqueID);
+}
+
+// Team 1 gets the female outfit, every other team the male one
+private IProfile GetNurseProfile(PlayerTeam team)
+{
+    if (team == PlayerTeam.Team1)
+    {
+        return new IProfile()
+        {
+            Gender = Gender.Female,
+            Skin = new IProfileClothingItem("Normal_fem", "Skin1", "ClothingLightGreen"),
+            Head = new IProfileClothingItem("AviatorHat", "ClothingDarkGray", "ClothingLightGray"),
+            ChestOver = new IProfileClothingItem("Robe_fem", "ClothingLightGray"),
+            ChestUnder = new IProfileClothingItem("SleevelessShirt_fem", "ClothingLightGray"),
+            Legs = new IProfileClothingItem("PantsBlack_fem", "ClothingDarkGray"),
+            Accesory = new IProfileClothingItem("Armband_fem", "ClothingRed"),
+        };
+    }
+
+    return new IProfile()
+    {
+        Gender = Gender.Male,
+        Skin = new IProfileClothingItem("Normal", "Skin3", "ClothingLightGreen"),
+        Head = new IProfileClothingItem("Buzzcut", "ClothingDarkGray"),
+        ChestUnder = new IProfileClothingItem("TShirt", "ClothingLightGray"),
+        Legs = new IProfileClothingItem("Shorts", "ClothingGray"),
+        Feet = new IProfileClothingItem("ShoesBlack", "ClothingBrown"),
+        Accesory = new IProfileClothingItem("Armband", "ClothingLightRed"),
+    };
+}
+
+private bool IsNurseAlly(IPlayer nurse, NurseData data, IPlayer other)
+{
+    return IsTeammate(nurse, other) || NursePerson(other.UniqueID) == NursePerson(data.OwnerId);
+}
+
+private void NurseThink(IPlayer nurse, NurseData data, float currentTime)
+{
+    Vector2 pos = nurse.GetWorldPosition();
+
+    // Held by someone: drop what she was doing
+    if (nurse.IsCaughtByPlayerInGrab || nurse.IsCaughtByPlayerInDive)
+    {
+        NurseResumeAI(nurse, data);
+        return;
+    }
+
+    // Look around
+    IPlayer threat = null;
+    IPlayer corpse = null;
+    IPlayer livingAlly = null;
+    float threatDist = float.MaxValue, corpseDist = float.MaxValue, allyDist = float.MaxValue;
+
+    foreach (IPlayer p in Game.GetPlayers())
+    {
+        if (p == null || p.IsRemoved || p.UniqueID == nurse.UniqueID) continue;
+
+        Vector2 otherPos = p.GetWorldPosition();
+        float dist = Vector2.Distance(pos, otherPos);
+        bool ally = IsNurseAlly(nurse, data, p);
+        bool isNurse = nurseIds.Contains(p.UniqueID);
+
+        if (p.IsDead)
+        {
+            if (ally && dist < corpseDist &&
+                !NurseCorpseTaken(nurse.UniqueID, p.UniqueID) && NurseCanRevive(p))
+            {
+                corpse = p;
+                corpseDist = dist;
+            }
+        }
+        else if (ally)
+        {
+            if (!isNurse && dist < allyDist) { livingAlly = p; allyDist = dist; }
+        }
+        else if (!isNurse && Math.Abs(otherPos.Y - pos.Y) <= NURSE_DANGER_Y && dist < threatDist)
+        {
+            threat = p;
+            threatDist = dist;
+        }
+    }
+
+    // 1. Finish a revive in progress
+    if (data.Reviving)
+    {
+        IPlayer target = Game.GetPlayer(data.TargetId);
+        bool cancel = target == null || target.IsRemoved || !target.IsDead || !NurseCanRevive(target) ||
+                      Vector2.Distance(pos, target.GetWorldPosition()) > NURSE_REVIVE_RANGE * 2f;
+
+        if (NURSE_CANCEL_ON_ENEMY && threat != null && threatDist <= NURSE_CANCEL_ENEMY_RANGE)
+            cancel = true;
+
+        if (NURSE_CANCEL_ON_DAMAGE &&
+            (nurse.IsFalling || nurse.IsStaggering || nurse.IsBurning ||
+             data.HealthAtStart - nurse.GetHealth() >= NURSE_CANCEL_DAMAGE_MIN))
+            cancel = true;
+
+        if (cancel)
+        {
+            NurseResumeAI(nurse, data);
+        }
+        else
+        {
+            if (currentTime >= data.ReviveEndTime)
+            {
+                NurseResumeAI(nurse, data);
+                NurseRevive(nurse, target);
+            }
+            else if (!nurse.IsCrouching && !nurse.IsFalling && !nurse.IsStaggering)
+            {
+                nurse.ClearCommandQueue(); // got up after a hit: kneel again
+                nurse.AddCommand(new PlayerCommand(PlayerCommandType.StartCrouch));
+            }
+            return;
+        }
+    }
+
+    // 2. Run from close enemies
+    if (threat != null && threatDist <= NURSE_DANGER_RANGE)
+    {
+        NurseResumeAI(nurse, data);
+        if (currentTime >= data.NextMove)
+        {
+            data.NextMove = currentTime + NURSE_REPATH_INTERVAL;
+            Vector2 threatPos = threat.GetWorldPosition();
+            IObjectPathNode node = HumanBotFindFleeNode(nurse, threatPos) ?? CrtBotFindFleeNode(nurse, threatPos);
+            if (node != null) nurse.SetGuardTarget(node);
+        }
+        // With enemy cancelling off, she may still start reviving a body she is already beside
+        bool besideBody = corpse != null &&
+                          Math.Abs(corpse.GetWorldPosition().X - pos.X) <= NURSE_REVIVE_RANGE &&
+                          Math.Abs(corpse.GetWorldPosition().Y - pos.Y) <= NURSE_REVIVE_Y;
+        if (NURSE_CANCEL_ON_ENEMY || !besideBody) return;
+    }
+
+    // 3. Go to the nearest dead ally
+    if (corpse != null)
+    {
+        data.NothingSince = 0f;
+        Vector2 corpsePos = corpse.GetWorldPosition();
+        float dx = Math.Abs(corpsePos.X - pos.X);
+        float dy = Math.Abs(corpsePos.Y - pos.Y);
+
+        if (dx <= NURSE_REVIVE_RANGE && dy <= NURSE_REVIVE_Y && nurse.IsOnGround &&
+            !(NURSE_CANCEL_ON_ENEMY && threat != null && threatDist <= NURSE_CANCEL_ENEMY_RANGE))
+        {
+            NurseStartRevive(nurse, data, corpse, currentTime);
+        }
+        else if (dx <= NURSE_APPROACH_RANGE && dy <= NURSE_REVIVE_Y)
+        {
+            // Same floor and close: walk the last stretch precisely
+            if (currentTime >= data.NextMove)
+            {
+                data.NextMove = currentTime + NURSE_REPATH_INTERVAL;
+                data.Commanding = true;
+                nurse.SetBotBehaviorActive(false);
+                nurse.ClearCommandQueue();
+                nurse.SetInputEnabled(false);
+                nurse.AddCommand(new PlayerCommand(PlayerCommandType.StartMoveToPosition, corpsePos));
+                nurse.AddCommand(new PlayerCommand(PlayerCommandType.WaitDestinationReached));
+            }
+        }
+        else
+        {
+            NurseResumeAI(nurse, data);
+            nurse.SetGuardTarget(corpse);
+        }
+        return;
+    }
+
+    // 4. Nobody to revive: stay near a living ally
+    NurseResumeAI(nurse, data);
+    if (livingAlly != null)
+    {
+        data.NothingSince = 0f;
+        nurse.SetGuardTarget(livingAlly);
+    }
+    else if (data.NothingSince == 0f)
+    {
+        data.NothingSince = currentTime;
+    }
+    else if (currentTime - data.NothingSince >= NURSE_GIVE_UP_TIME)
+    {
+        nurse.Kill(); // otherwise a lone nurse would stop the round from ending
+    }
+}
+
+private bool NurseCorpseTaken(int myId, int corpseId)
+{
+    foreach (var kv in nurses)
+    {
+        if (kv.Key != myId && kv.Value.Reviving && kv.Value.TargetId == corpseId) return true;
+    }
+    return false;
+}
+
+private void NurseStartRevive(IPlayer nurse, NurseData data, IPlayer corpse, float currentTime)
+{
+    data.TargetId = corpse.UniqueID;
+    data.Reviving = true;
+    data.Commanding = true;
+    data.ReviveEndTime = currentTime + NURSE_REVIVE_TIME;
+    data.HealthAtStart = nurse.GetHealth();
+
+    nurse.SetBotBehaviorActive(false);
+    nurse.ClearCommandQueue();
+    nurse.SetInputEnabled(false);
+    nurse.SetFaceDirection(corpse.GetWorldPosition().X >= nurse.GetWorldPosition().X ? 1 : -1);
+    nurse.AddCommand(new PlayerCommand(PlayerCommandType.StartCrouch));
+    nurse.AddCommand(new PlayerCommand(PlayerCommandType.Grab));
+}
+
+// Hand control back to the bot AI (safe to call every tick)
+private void NurseResumeAI(IPlayer nurse, NurseData data)
+{
+    if (!data.Commanding) return;
+    data.Commanding = false;
+    data.Reviving = false;
+    data.NextMove = 0f;
+
+    nurse.ClearCommandQueue();
+    nurse.SetInputEnabled(true);
+    QuickCommand(nurse, new PlayerCommand(PlayerCommandType.StopCrouch));
+    nurse.SetBotBehaviorActive(true);
+}
+
+// The API has no revive, so spawn a copy of the player at the body and remove the body
+private void NurseRevive(IPlayer nurse, IPlayer corpse)
+{
+    if (!NurseCanRevive(corpse)) return;
+
+    int bodyId = corpse.UniqueID;
+    int person = NursePerson(bodyId);
+    int oldId = nurseCurrentId.ContainsKey(person) ? nurseCurrentId[person] : person;
+    NurseTitanBody body;
+    nurseTitanBodies.TryGetValue(bodyId, out body);
+
+    Vector2 pos = corpse.GetWorldPosition() + new Vector2(0f, 4f);
+    PlayerTeam team = corpse.GetTeam();
+    string name = corpse.Name;
+    bool isBot = corpse.IsBot;
+    int facing = corpse.FacingDirection;
+
+    // Start from the human form. A titan body is transformed again below.
+    IUser user = body != null ? body.User : corpse.GetUser();
+    IProfile profile = body != null ? body.HumanProfile : corpse.GetProfile();
+    PlayerModifiers mods = body != null ? body.HumanMods : corpse.GetModifiers();
+    BotBehavior behavior = body != null ? body.Behavior : corpse.GetBotBehavior();
+    BotBehaviorSet behaviorSet = body != null ? body.BehaviorSet : corpse.GetBotBehaviorSet();
+    if (body == null && humanBotFear.ContainsKey(bodyId))
+        behaviorSet = humanBotFear[bodyId].Snapshot; // died while fleeing
+
+    TitanType power;
+    bool hasPower = assignedTitanPowers.TryGetValue(oldId, out power);
+
+    IPlayer revived = Game.CreatePlayer(pos);
+    if (revived == null) return;
+    int newId = revived.UniqueID;
+
+    revived.SetTeam(team);
+    revived.SetProfile(profile);
+    if (isBot) revived.SetBotName(name);
+    if (user != null) revived.SetUser(user);
+
+    if (mods.MaxHealth <= 0) mods.MaxHealth = 100;
+    if (mods.MaxEnergy <= 0) mods.MaxEnergy = 100;
+    mods.CurrentHealth = mods.MaxHealth * NURSE_REVIVE_HEALTH;
+    mods.CurrentEnergy = mods.MaxEnergy;
+    revived.SetModifiers(mods);
+    revived.SetFaceDirection(facing);
+
+    if (isBot)
+    {
+        if (behavior == null || behavior.PredefinedAI == PredefinedAIType.None)
+            behavior = new BotBehavior(true, PredefinedAIType.BotA);
+        revived.SetBotBehavior(new BotBehavior(true, behavior.PredefinedAI));
+        if (behaviorSet != null)
+        {
+            behaviorSet.PowerupUsage = true;
+            revived.SetBotBehaviorSet(behaviorSet);
+        }
+    }
+
+    // Drop everything tied to the old IDs
+    foreach (int id in new int[] { bodyId, oldId })
+    {
+        if (titanPlayers.ContainsKey(id)) CleanupTitanData(id);
+        originalProfiles.Remove(id);
+        originalModifiers.Remove(id);
+        originalBotBehaviors.Remove(id);
+        originalBotBehaviorSets.Remove(id);
+        if (titanTypeLabels.ContainsKey(id))
+        {
+            IObjectText label = titanTypeLabels[id];
+            if (label != null && !label.IsRemoved) label.Remove();
+            titanTypeLabels.Remove(id);
+        }
+    }
+    UpdateTitanPlayersStorage();
+
+    NurseLink(oldId, newId);
+    if (hasPower)
+    {
+        assignedTitanPowers.Remove(oldId);
+        assignedTitanPowers[newId] = power;
+    }
+    givenStartupStrengthBoost.Add(newId); // no extra free boost
+    playerNameToId[name] = newId;
+    playerIdToName[newId] = name;
+
+    if (body != null)
+    {
+        nurseTitanBodies.Remove(bodyId);
+        if (body.Type == TitanType.Pure) assignedTitanPowers[newId] = TitanType.Pure;
+
+        TransformToTitan(revived);
+
+        // Same size and stats as the body had, instead of a new roll
+        PlayerModifiers titanMods = body.TitanMods;
+        titanMods.CurrentHealth = titanMods.MaxHealth * NURSE_REVIVE_HEALTH;
+        titanMods.CurrentEnergy = titanMods.MaxEnergy;
+        revived.SetModifiers(titanMods);
+        titanSizes[newId] = body.Size;
+        revived.SetStrengthBoostTime(body.StrengthBoost);
+        NurseSnapshotTitan(revived, newId);
+    }
+
+    CreateLabelForPlayer(revived, newId, hasPower ? power : TitanType.Pure);
+    nurseLastBody.Remove(person); // older bodies never become "the last one"
+    nurseSkipCorpses.Add(bodyId);
+    corpse.Remove();
+
+    Game.PlayEffect(EffectName.Steam, pos);
+    Game.ShowChatMessage(name + " was revived by a nurse!", Color.Green);
 }

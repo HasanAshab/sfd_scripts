@@ -1299,7 +1299,7 @@ public void OnStartup()
 	objectTerminatedCallback = Events.ObjectTerminatedCallback.Start(OnObjectTerminated);
 	
 	// Track player interactions to detect streetsweeper crate activations
-	keyInputCallback = Events.PlayerKeyInputCallback.Start(OnPlayerKeyInput);
+	// keyInputCallback = Events.PlayerKeyInputCallback.Start(OnPlayerKeyInput);
 	
 	// Track weapon pickups to detect speed boost and grant rope controller
 	weaponAddedCallback = Events.PlayerWeaponAddedActionCallback.Start(OnPlayerWeaponAdded);
