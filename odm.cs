@@ -191,6 +191,31 @@ public class RopeController
 	private static List<PendingFallRelease> pendingFallReleases = new List<PendingFallRelease>(4); // Pre-allocate capacity
 	public static Dictionary<int, RopeController> Controllers = new Dictionary<int, RopeController>();
 
+	// Slow motion compensation. The update callback keeps firing while less GAME time
+	// passes between calls, so anything added "per tick" has to be scaled down.
+	// TickScale is exactly 1 at normal speed.
+	private static float TickScale = 1f;
+	private static float lastTickTime = 0f;
+	private static float normalTickMs = 1000f / 60f; // replaced by the measured value at normal speed
+
+	public static void UpdateTickScale()
+	{
+		float now = Game.TotalElapsedGameTime;
+		float delta = now - lastTickTime;
+		lastTickTime = now;
+
+		if(Game.SlowmotionModifier >= 0.99f)
+		{
+			// Normal speed: learn how long one tick really is, leave forces untouched
+			if(delta > 0f && delta < 50f) normalTickMs += (delta - normalTickMs) * 0.1f;
+			TickScale = 1f;
+		}
+		else
+		{
+			TickScale = Math.Max(0f, Math.Min(1f, delta / normalTickMs));
+		}
+	}
+
 	// Struct instead of class: entries live inline in the List's backing array
 	// instead of each being a separate heap allocation.
 	private struct PendingFallRelease
@@ -775,7 +800,7 @@ public class RopeController
 			}
 			else
 			{
-				currentGas -= GAS_COST_PER_TICK;
+				currentGas -= GAS_COST_PER_TICK * TickScale;
 				if(currentGas < 0f) currentGas = 0f;
 			}
 
@@ -794,7 +819,7 @@ public class RopeController
 					float magnitude = (float)Math.Sqrt(distSq);
 					Vector2 dir = new Vector2(toAnchor.X / magnitude, toAnchor.Y / magnitude);
 
-					float pullForce = PULL_FORCE;
+					float pullForce = PULL_FORCE * TickScale;
 					if(dir.Y < 0f)
 					{
 						pullForce *= (1f + dir.Y * DOWNWARD_FORCE_REDUCTION);
@@ -1285,6 +1310,8 @@ public void GrapplingHookUpdate(float elapsed)
 	// Fetched once per tick and shared by every controller instead of each one
 	// calling Game.GetPlayers() separately.
 	IPlayer[] allPlayers = Game.GetPlayers();
+
+	RopeController.UpdateTickScale();
 
 	int count = ropeControllers.Count;
 	for(int i = 0; i < count; i++)
