@@ -1,4 +1,4 @@
-// Titan Transformation Script
+﻿// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -275,6 +275,7 @@ private Dictionary<int, float> attackTitanLastDefensiveCheck = new Dictionary<in
 private Dictionary<int, float> attackTitanSlowmoEndTime = new Dictionary<int, float>();
 private Dictionary<int, int> attackTitanPunchCount = new Dictionary<int, int>(); // Track punch count for super punch
 private Dictionary<int, float> attackTitanLastPunchTime = new Dictionary<int, float>(); // Track last punch time
+private Dictionary<int, float> attackTitanDefensiveBaseMaxHP = new Dictionary<int, float>(); // Track base max HP before defensive hardening
 
 // Track player ground state for fall detection
 private Dictionary<int, bool> playerWasOnGround = new Dictionary<int, bool>();
@@ -2463,8 +2464,26 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         // Remove defensive effects
         mods.RunSpeedModifier /= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
         mods.SprintSpeedModifier /= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
-        mods.MeleeDamageTakenModifier /= (1f - HARDENING_DEFENSIVE_DEFENSE_BONUS);
-        mods.ProjectileDamageTakenModifier /= (1f - HARDENING_DEFENSIVE_DEFENSE_BONUS);
+        
+        // Restore HP: calculate current HP percentage, restore base max HP, then apply percentage
+        if (attackTitanDefensiveBaseMaxHP.ContainsKey(playerId))
+        {
+            float currentHP = player.GetHealth();
+            float boostedMaxHP = mods.MaxHP;
+            float hpPercentage = boostedMaxHP > 0 ? (currentHP / boostedMaxHP) : 1f;
+            
+            // Restore base max HP
+            float baseMaxHP = attackTitanDefensiveBaseMaxHP[playerId];
+            mods.MaxHP = baseMaxHP;
+            player.SetModifiers(mods);
+            
+            // Set current HP to same percentage of base max HP
+            float restoredHP = baseMaxHP * hpPercentage;
+            player.SetHealth(restoredHP);
+            
+            // Clean up tracking
+            attackTitanDefensiveBaseMaxHP.Remove(playerId);
+        }
     }
     
     // Apply new mode effects
@@ -2488,8 +2507,23 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         // Apply defensive effects
         mods.RunSpeedModifier *= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
         mods.SprintSpeedModifier *= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
-        mods.MeleeDamageTakenModifier *= (1f - HARDENING_DEFENSIVE_DEFENSE_BONUS);
-        mods.ProjectileDamageTakenModifier *= (1f - HARDENING_DEFENSIVE_DEFENSE_BONUS);
+        
+        // Store base max HP before boost
+        float baseMaxHP = mods.MaxHP;
+        attackTitanDefensiveBaseMaxHP[playerId] = baseMaxHP;
+        
+        // Calculate current HP percentage
+        float currentHP = player.GetHealth();
+        float hpPercentage = baseMaxHP > 0 ? (currentHP / baseMaxHP) : 1f;
+        
+        // Increase max HP by defense bonus
+        float boostedMaxHP = baseMaxHP * (1f + HARDENING_DEFENSIVE_DEFENSE_BONUS);
+        mods.MaxHP = boostedMaxHP;
+        player.SetModifiers(mods);
+        
+        // Set current HP to same percentage of boosted max HP
+        float boostedHP = boostedMaxHP * hpPercentage;
+        player.SetHealth(boostedHP);
         
         // Set defensive profile
         player.SetProfile(new IProfile()
@@ -5434,6 +5468,7 @@ private void CleanupTitanData(int titanPlayerId)
     attackTitanSlowmoEndTime.Remove(titanPlayerId);
     attackTitanPunchCount.Remove(titanPlayerId);
     attackTitanLastPunchTime.Remove(titanPlayerId);
+    attackTitanDefensiveBaseMaxHP.Remove(titanPlayerId);
     
     // Clean up Jaw Titan data
     jawTitanPunchCount.Remove(titanPlayerId);
