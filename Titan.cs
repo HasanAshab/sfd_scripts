@@ -2508,20 +2508,25 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         mods.RunSpeedModifier *= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
         mods.SprintSpeedModifier *= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
         
-        // Store base max HP before boost
+        // Get current HP BEFORE changing MaxHealth
+        float currentHP = player.GetHealth();
         int baseMaxHP = mods.MaxHealth;
+        
+        // Store base max HP before boost
         attackTitanDefensiveBaseMaxHP[playerId] = baseMaxHP;
         
         // Calculate current HP percentage
-        float currentHP = player.GetHealth();
         float hpPercentage = baseMaxHP > 0 ? (currentHP / baseMaxHP) : 1f;
         
         // Increase max HP by defense bonus
         int boostedMaxHP = (int)(baseMaxHP * (1f + HARDENING_DEFENSIVE_DEFENSE_BONUS));
         mods.MaxHealth = boostedMaxHP;
+        
+        // Apply modifiers FIRST to set new MaxHealth
         player.SetModifiers(mods);
         
-        // Set current HP to same percentage of boosted max HP
+        // THEN set current HP to same percentage of boosted max HP
+        // This must happen AFTER SetModifiers so the new MaxHealth is active
         float boostedHP = boostedMaxHP * hpPercentage;
         player.SetHealth(boostedHP);
         
@@ -2547,7 +2552,11 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         });
     }
     
-    player.SetModifiers(mods);
+    // Apply modifiers (skip for Defensive mode as it was already applied with custom HP)
+    if (newMode != HardeningMode.Defensive)
+    {
+        player.SetModifiers(mods);
+    }
     
     // Update hardening mode
     attackTitanHardeningMode[playerId] = newMode;
