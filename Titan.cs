@@ -2469,12 +2469,12 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         if (attackTitanDefensiveBaseMaxHP.ContainsKey(playerId))
         {
             float currentHP = player.GetHealth();
-            float boostedMaxHP = mods.MaxHP;
+            int boostedMaxHP = mods.MaxHealth;
             float hpPercentage = boostedMaxHP > 0 ? (currentHP / boostedMaxHP) : 1f;
             
             // Restore base max HP
-            float baseMaxHP = attackTitanDefensiveBaseMaxHP[playerId];
-            mods.MaxHP = baseMaxHP;
+            int baseMaxHP = (int)attackTitanDefensiveBaseMaxHP[playerId];
+            mods.MaxHealth = baseMaxHP;
             player.SetModifiers(mods);
             
             // Set current HP to same percentage of base max HP
@@ -2509,7 +2509,7 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         mods.SprintSpeedModifier *= (1f - HARDENING_DEFENSIVE_SPEED_PENALTY);
         
         // Store base max HP before boost
-        float baseMaxHP = mods.MaxHP;
+        int baseMaxHP = mods.MaxHealth;
         attackTitanDefensiveBaseMaxHP[playerId] = baseMaxHP;
         
         // Calculate current HP percentage
@@ -2517,8 +2517,8 @@ private void ApplyAttackTitanHardening(IPlayer player, int playerId, HardeningMo
         float hpPercentage = baseMaxHP > 0 ? (currentHP / baseMaxHP) : 1f;
         
         // Increase max HP by defense bonus
-        float boostedMaxHP = baseMaxHP * (1f + HARDENING_DEFENSIVE_DEFENSE_BONUS);
-        mods.MaxHP = boostedMaxHP;
+        int boostedMaxHP = (int)(baseMaxHP * (1f + HARDENING_DEFENSIVE_DEFENSE_BONUS));
+        mods.MaxHealth = boostedMaxHP;
         player.SetModifiers(mods);
         
         // Set current HP to same percentage of boosted max HP
