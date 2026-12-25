@@ -656,6 +656,12 @@ private void GiveStrengthBoostToHumanoidTitans()
                 player.GiveWeaponItem(WeaponItem.STRENGTHBOOST);
                 givenStartupStrengthBoost.Add(playerId);
             }
+            else if (titanType == TitanType.Pure && !givenStartupStrengthBoost.Contains(playerId))
+            {
+                // Give Streetsweeper to players without titan powers
+                player.GiveWeaponItem(WeaponItem.STREETSWEEPER);
+                givenStartupStrengthBoost.Add(playerId);
+            }
         }
     }
 }
