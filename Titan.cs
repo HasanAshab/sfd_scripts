@@ -8210,7 +8210,7 @@ private const float NURSE_REVIVE_RANGE = 12f;       // horizontal distance to st
 private const float NURSE_REVIVE_Y = 10f;
 private const float NURSE_APPROACH_RANGE = 40f;     // last stretch is walked with a command
 private const float NURSE_REVIVE_TIME = 3000f;      // ms
-private const float NURSE_REVIVE_HEALTH = 1.0f;     // 1.0 = full HP, 0.5 = half
+private const float NURSE_REVIVE_HEALTH = 0.3f;     // 1.0 = full HP, 0.5 = half
 private const float NURSE_THINK_INTERVAL = 50f;
 private const float NURSE_REPATH_INTERVAL = 600f;
 private const float NURSE_GIVE_UP_TIME = 5000f;     // nobody left to save for this long = nurse dies
