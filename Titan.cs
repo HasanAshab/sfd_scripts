@@ -3269,6 +3269,9 @@ private void ExtractTitanPower(IPlayer pureTitan, int pureTitanId, IPlayer victi
         int humanPlayerId = humanPlayer.UniqueID;
         NurseLink(pureTitanId, humanPlayerId);
         
+        // Set team
+        humanPlayer.SetTeam(pureTitanTeam);
+        
         // Set the human profile
         humanPlayer.SetProfile(humanProfile);
         
