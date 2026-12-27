@@ -3,10 +3,15 @@
 //  Superfighters Deluxe map script (paste into the map editor's script window)
 //
 //  - No longer tracks battle wins, war counts, shared storage, or co-op resets.
-//  - Listens for the chat command:   /shesh
-//  - Checks each Team 1 and Team 2 player's user TotalWins via
-//    player.GetUser().TotalWins (players on any other team or with no active
+//  - Chat command:   /sh [minutes]   starts the war timer
+//                    /sh [minutes]   again replaces (resets) it
+//                    /sh 0           cancels it
+//    The end time is kept in shared storage, so it survives round restarts.
+//    It counts real time (not affected by slow motion).
+//  - When the time is up, checks each Team 1 and Team 2 player's user TotalWins
+//    via player.GetUser().TotalWins (players on any other team or with no active
 //    user are ignored). The team whose player has the highest TotalWins wins.
+//    If the round is already over at that moment, it happens in the next round.
 //  - When a single winning team is decided:
 //      1. input is disabled for every player
 //      2. every living winner aims at the sky and fires 3 shots
@@ -18,8 +23,8 @@
 // ------------------------------- CONFIG -------------------------------------
 private const string TEAM1_NAME          = "Marley";       // PlayerTeam.Team1
 private const string TEAM2_NAME          = "Paradis";      // PlayerTeam.Team2
-private const string DECLARATION_COMMAND = "SHESH";        // chat command without '/', always uppercase
-private const bool   REQUIRE_HOST_OR_MOD = true;           // only host/moderator can run /shesh
+private const string TIMER_COMMAND       = "SH";           // chat command without '/', always uppercase
+private const bool   REQUIRE_HOST_OR_MOD = true;           // only host/moderator can run /sh
 private const bool   ANNOUNCE_RESULTS    = true;           // announce the result in chat
 
 private const int    SALUTE_SHOTS               = 3;       // shots fired into the sky by each winner
@@ -27,7 +32,11 @@ private const int    SALUTE_SHOT_INTERVAL_MS    = 700;     // pause between thos
 private const int    SALUTE_DRAW_DELAY_MS       = 600;     // after drawing the handgun, before aiming
 private const int    SALUTE_AIM_DELAY_MS        = 600;     // after starting to aim, before the first shot
 private const int    SALUTE_STOP_DELAY_MS       = 300;     // after lowering the aim, before the sequence ends
-private const float  DECLARATION_START_DELAY_MS = 0f;      // wait after /shesh before starting the salute
+private const float  DECLARATION_START_DELAY_MS = 0f;      // wait after time is up before starting the salute
+private const float  ROUND_START_GRACE_MS     = 4000f;     // let players spawn before an expired timer fires
+private const float  TIMER_CHECK_INTERVAL_MS  = 500f;      // how often the timer is checked
+private const string STORAGE_NAME             = "MarleyParadisWar";   // letters only
+private const string STORAGE_END_KEY          = "WAR_END_TICKS";
 // ----------------------------------------------------------------------------
 
 private const int PHASE_WAIT   = 0;   // waiting for living players to exist / optional start delay
@@ -36,6 +45,12 @@ private const int PHASE_DONE   = 2;   // losers are death kneeling, everything s
 
 private Events.UpdateCallback m_updateCallback;
 private Events.UserMessageCallback m_messageCallback;
+
+private IScriptStorage m_storage;
+private long  m_warEndTicks;          // UTC ticks when the war ends, 0 = no timer running
+private float m_roundTime;
+private float m_timerCheckTime;
+private bool  m_waitingNoticeShown;
 
 private bool       m_warDecided;
 private PlayerTeam m_warWinner = PlayerTeam.Independent;
@@ -52,6 +67,10 @@ private System.Collections.Generic.List<int> m_crouchedIds = new System.Collecti
 
 public void OnStartup()
 {
+    m_storage = Game.GetSharedStorage(STORAGE_NAME);
+    if (!m_storage.TryGetItemLong(STORAGE_END_KEY, out m_warEndTicks))
+        m_warEndTicks = 0L;
+
     m_updateCallback  = Events.UpdateCallback.Start(OnUpdate, 0);
     m_messageCallback = Events.UserMessageCallback.Start(OnUserMessage);
 }
@@ -66,26 +85,74 @@ public void OnUpdate(float elapsed)
 {
     if (m_warDecided)
         UpdateDeclaration(elapsed);
+    else
+        UpdateTimer(elapsed);
 }
 
 public void OnUserMessage(UserMessageCallbackArgs args)
 {
-    if (!args.IsCommand || args.Command != DECLARATION_COMMAND) return;
+    if (!args.IsCommand || args.Command != TIMER_COMMAND) return;
 
     IUser user = args.User;
     if (REQUIRE_HOST_OR_MOD && (user == null || !(user.IsHost || user.IsModerator))) return;
 
-    if (m_warDecided) return;
+    int minutes;
+    string text = (args.CommandArguments ?? "").Trim();
+    if (!int.TryParse(text, out minutes) || minutes < 0)
+    {
+        Game.ShowChatMessage("Usage: /sh [minutes]  (/sh 0 cancels). " + TimeLeftText());
+        return;
+    }
 
+    if (minutes == 0)
+    {
+        ClearTimer();
+        Game.ShowChatMessage("WAR: timer cancelled");
+        return;
+    }
+
+    m_warEndTicks = System.DateTime.UtcNow.Ticks + minutes * System.TimeSpan.TicksPerMinute;
+    m_storage.SetItem(STORAGE_END_KEY, m_warEndTicks);
+    m_waitingNoticeShown = false;
+
+    Game.ShowChatMessage("WAR: timer set, the war ends in " + minutes + " min");
+}
+
+// ================================ TIMER =====================================
+
+private void UpdateTimer(float elapsed)
+{
+    m_roundTime += elapsed;
+    m_timerCheckTime += elapsed;
+    if (m_timerCheckTime < TIMER_CHECK_INTERVAL_MS) return;
+    m_timerCheckTime = 0f;
+
+    if (m_warEndTicks <= 0L || System.DateTime.UtcNow.Ticks < m_warEndTicks) return;
+
+    // Don't fire before everyone has spawned, or when the round has already ended.
+    if (m_roundTime < ROUND_START_GRACE_MS || Game.IsGameOver) return;
+
+    DeclareWar();
+}
+
+private void DeclareWar()
+{
     int team1Max;
     int team2Max;
     PlayerTeam winner = FindHighestWinsWinner(out team1Max, out team2Max);
 
+    // Nobody to compare yet: keep the timer and try again.
     if (team1Max < 0 && team2Max < 0)
     {
-        Announce("WAR: no players with user data found on " + TEAM1_NAME + " or " + TEAM2_NAME);
+        if (!m_waitingNoticeShown)
+        {
+            Announce("WAR: time is up, waiting for players on " + TEAM1_NAME + " or " + TEAM2_NAME);
+            m_waitingNoticeShown = true;
+        }
         return;
     }
+
+    ClearTimer();
 
     if (winner == PlayerTeam.Independent)
     {
@@ -102,6 +169,23 @@ public void OnUserMessage(UserMessageCallbackArgs args)
     Announce("WAR: " + TeamName(winner) + " wins! ("
         + TEAM1_NAME + " max: " + (team1Max < 0 ? "N/A" : team1Max.ToString()) + " | "
         + TEAM2_NAME + " max: " + (team2Max < 0 ? "N/A" : team2Max.ToString()) + ")");
+}
+
+private void ClearTimer()
+{
+    m_warEndTicks = 0L;
+    m_storage.RemoveItem(STORAGE_END_KEY);
+}
+
+private string TimeLeftText()
+{
+    if (m_warEndTicks <= 0L) return "No timer running.";
+
+    long left = m_warEndTicks - System.DateTime.UtcNow.Ticks;
+    if (left <= 0L) return "Time is up.";
+
+    int seconds = (int)(left / System.TimeSpan.TicksPerSecond);
+    return "Time left: " + (seconds / 60) + "m " + (seconds % 60) + "s";
 }
 
 // ============================ WINNER CHECK ==================================
@@ -295,4 +379,3 @@ private void CrouchLosers(IPlayer[] players)
         m_crouchedIds.Add(player.UniqueID);
     }
 }
-
