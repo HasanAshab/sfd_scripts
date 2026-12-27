@@ -1,4 +1,4 @@
-﻿// Titan Transformation Script
+// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -264,6 +264,7 @@ private const float GRAB_BLOOD_EFFECT_INTERVAL = 1000f; // Blood effect every 1 
 private Dictionary<int, TitanType> titanPlayers = new Dictionary<int, TitanType>();
 private Dictionary<int, IProfile> originalProfiles = new Dictionary<int, IProfile>();
 private Dictionary<int, PlayerModifiers> originalModifiers = new Dictionary<int, PlayerModifiers>();
+private Dictionary<int, PlayerTeam> originalTeams = new Dictionary<int, PlayerTeam>();
 private Dictionary<int, BotBehavior> originalBotBehaviors = new Dictionary<int, BotBehavior>();
 private Dictionary<int, BotBehaviorSet> originalBotBehaviorSets = new Dictionary<int, BotBehaviorSet>();
 
@@ -1633,9 +1634,10 @@ private void TransformToTitan(IPlayer player)
     // Restore any fearful AI state before snapshotting original bot behavior
     HumanBotFearEnd(player, playerId, Game.TotalElapsedRealTime, false);
     
-    // Store original profile, modifiers, and bot behaviors (if bot)
+    // Store original profile, modifiers, team, and bot behaviors (if bot)
     originalProfiles[playerId] = player.GetProfile();
     originalModifiers[playerId] = player.GetModifiers();
+    originalTeams[playerId] = player.GetTeam();
     
     if (player.IsBot)
     {
@@ -1730,6 +1732,9 @@ private void TransformToPureTitan(IPlayer player, int playerId)
         Accesory = currentProfile.Accesory,
     };
     player.SetProfile(titanProfile);
+    
+    // Pure Titans switch to Team 4 (previous team is restored on extract/detach)
+    player.SetTeam(PlayerTeam.Team4);
     
     // Remove strength boost after transformation
     player.SetStrengthBoostTime(0);
@@ -3148,7 +3153,7 @@ private void ExtractTitanPower(IPlayer pureTitan, int pureTitanId, IPlayer victi
 {
     Vector2 pureTitanPos = pureTitan.GetWorldPosition();
     int pureTitanFacing = pureTitan.FacingDirection;
-    PlayerTeam pureTitanTeam = pureTitan.GetTeam();
+    PlayerTeam pureTitanTeam = originalTeams.ContainsKey(pureTitanId) ? originalTeams[pureTitanId] : pureTitan.GetTeam();
     bool isBot = pureTitan.IsBot;
     string playerName = pureTitan.Name;
     string victimName = (victim != null) ? victim.Name : ""; // Capture now, victim may be removed by spawn time
@@ -3347,6 +3352,7 @@ private void ExtractTitanPower(IPlayer pureTitan, int pureTitanId, IPlayer victi
         // Clean up old original data references
         originalProfiles.Remove(pureTitanId);
         originalModifiers.Remove(pureTitanId);
+        originalTeams.Remove(pureTitanId);
         originalBotBehaviors.Remove(pureTitanId);
         originalBotBehaviorSets.Remove(pureTitanId);
         
@@ -5264,7 +5270,7 @@ private void DetachTitan(IPlayer titanPlayer, int titanPlayerId)
     
     Vector2 titanPos = titanPlayer.GetWorldPosition();
     int titanFacing = titanPlayer.FacingDirection;
-    PlayerTeam titanTeam = titanPlayer.GetTeam();
+    PlayerTeam titanTeam = originalTeams.ContainsKey(titanPlayerId) ? originalTeams[titanPlayerId] : titanPlayer.GetTeam();
     bool isBot = titanPlayer.IsBot;
     string playerName = titanPlayer.Name;
     
@@ -5471,6 +5477,7 @@ private void DetachTitan(IPlayer titanPlayer, int titanPlayerId)
         // Clean up old original data references
         originalProfiles.Remove(titanPlayerId);
         originalModifiers.Remove(titanPlayerId);
+        originalTeams.Remove(titanPlayerId);
         originalBotBehaviors.Remove(titanPlayerId);
         originalBotBehaviorSets.Remove(titanPlayerId);
         
@@ -8251,6 +8258,7 @@ private class NurseTitanBody
     public float StrengthBoost;
     public IProfile HumanProfile;
     public PlayerModifiers HumanMods;
+    public PlayerTeam OriginalTeam;
     public BotBehavior Behavior;
     public BotBehaviorSet BehaviorSet;
     public IUser User;
@@ -8291,6 +8299,7 @@ private void NurseSnapshotTitan(IPlayer titan, int titanId)
     snap.StrengthBoost = titan.GetStrengthBoostTime();
     snap.HumanProfile = originalProfiles[titanId];
     snap.HumanMods = originalModifiers[titanId];
+    snap.OriginalTeam = originalTeams.ContainsKey(titanId) ? originalTeams[titanId] : titan.GetTeam();
     snap.Behavior = originalBotBehaviors.ContainsKey(titanId) ? originalBotBehaviors[titanId] : null;
     snap.BehaviorSet = originalBotBehaviorSets.ContainsKey(titanId) ? originalBotBehaviorSets[titanId] : null;
     snap.User = titan.GetUser();
@@ -8678,7 +8687,7 @@ private void NurseRevive(IPlayer nurse, IPlayer corpse)
     nurseTitanBodies.TryGetValue(bodyId, out body);
 
     Vector2 pos = corpse.GetWorldPosition() + new Vector2(0f, 4f);
-    PlayerTeam team = corpse.GetTeam();
+    PlayerTeam team = body != null ? body.OriginalTeam : corpse.GetTeam();
     string name = corpse.Name;
     bool isBot = corpse.IsBot;
     int facing = corpse.FacingDirection;
@@ -8729,6 +8738,7 @@ private void NurseRevive(IPlayer nurse, IPlayer corpse)
         if (titanPlayers.ContainsKey(id)) CleanupTitanData(id);
         originalProfiles.Remove(id);
         originalModifiers.Remove(id);
+        originalTeams.Remove(id);
         originalBotBehaviors.Remove(id);
         originalBotBehaviorSets.Remove(id);
         if (titanTypeLabels.ContainsKey(id))
