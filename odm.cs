@@ -1466,27 +1466,33 @@ private void SpawnStreetsweeperBots(IObjectStreetsweeperCrate crate, IPlayer act
 	
 	PlayerTeam team = activator.GetTeam();
 	
+	// Determine team colors
+	string headColor = team == PlayerTeam.Team1 ? "ClothingBlue" : "ClothingRed";
+	string accessoryColor = team == PlayerTeam.Team1 ? "ClothingBlue" : "ClothingRed";
+	
+	// Use random gender instead of activator's gender
+	Gender gender = (Game.GetRandomNumber(0, 2) == 0) ? Gender.Male : Gender.Female;
+	
 	// Create the bot profile
 	IProfile botProfile = new IProfile();
-	Gender gender = activator.GetProfile().Gender;
 	
 	if(gender == Gender.Female)
 	{
-		botProfile.Head = new IProfileClothingItem("Beret", "ClothingLightGray", "ClothingLightGray");
+		botProfile.Head = new IProfileClothingItem("Beret", headColor, headColor);
 		botProfile.ChestOver = new IProfileClothingItem("Jacket_fem", "ClothingOrange", "ClothingOrange");
 		botProfile.ChestUnder = new IProfileClothingItem("Shirt_fem", "ClothingLightGray");
 		botProfile.Legs = new IProfileClothingItem("Pants_fem", "ClothingLightGray");
 		botProfile.Feet = new IProfileClothingItem("RidingBoots", "ClothingBrown");
-		botProfile.Accessory = new IProfileClothingItem("Armband_fem", "ClothingGray");
+		botProfile.Accessory = new IProfileClothingItem("Armband_fem", accessoryColor);
 	}
 	else
 	{
-		botProfile.Head = new IProfileClothingItem("Beret", "ClothingLightGray", "ClothingLightGray");
+		botProfile.Head = new IProfileClothingItem("Beret", headColor, headColor);
 		botProfile.ChestOver = new IProfileClothingItem("Jacket", "ClothingOrange", "ClothingOrange");
 		botProfile.ChestUnder = new IProfileClothingItem("Shirt", "ClothingLightGray");
 		botProfile.Legs = new IProfileClothingItem("Pants", "ClothingLightGray");
 		botProfile.Feet = new IProfileClothingItem("RidingBoots", "ClothingBrown");
-		botProfile.Accessory = new IProfileClothingItem("Armband", "ClothingGray");
+		botProfile.Accessory = new IProfileClothingItem("Armband", accessoryColor);
 	}
 	botProfile.Gender = gender;
 	
@@ -1498,6 +1504,10 @@ private void SpawnStreetsweeperBots(IObjectStreetsweeperCrate crate, IPlayer act
 		
 		bot.SetTeam(team);
 		bot.SetProfile(botProfile);
+		
+		// Set max health to 21
+		bot.SetMaxHealth(21f);
+		bot.SetHealth(21f);
 		
 		// Give them weapon
 		bot.GiveWeaponItem(WeaponItem.CARBINE);
