@@ -99,7 +99,6 @@ public class RopeController
 	private float aimAngle;
 	private float originalImpactDamageMod = -1f;
 	private float currentGas = GAS_MAX_CAPACITY;
-	private float lastSyncedGas = GAS_MAX_CAPACITY; // last value actually pushed to PlayerModifiers
 	private float slowmoEndRealTime; // Real-time when slowmo should end (unaffected by slowmo)
 
 	// Counters
@@ -249,7 +248,6 @@ public class RopeController
 		// Setup gas system - no longer using PlayerModifiers energy bar
 		// Gas is tracked internally and displayed with emoji indicators
 		currentGas = GAS_MAX_CAPACITY;
-		lastSyncedGas = GAS_MAX_CAPACITY;
 		
 		// Create hook pipe visual
 		CreateHookPipe();
@@ -1267,6 +1265,7 @@ public class RopeController
 List<RopeController> ropeControllers = new List<RopeController>();
 Dictionary<int, RopeController> controllersByPlayerId = new Dictionary<int, RopeController>();
 HashSet<int> handledStreetsweeperCrates = new HashSet<int>(); // Track which crates have been handled
+Random rnd = new Random(); // Random number generator for bot spawning
 Events.PlayerMeleeActionCallback meleeCallback = null;
 Events.UpdateCallback updateCallback = null;
 Events.ObjectTerminatedCallback objectTerminatedCallback = null;
@@ -1402,7 +1401,6 @@ public void OnObjectTerminated(IObject[] objs)
 	}
 }
 
-private IPlayer lastActivatingPlayer = null;
 private const float STREETSWEEPER_CHECK_RADIUS = 30f; // Search radius around player
 
 public void OnPlayerKeyInput(IPlayer player, VirtualKeyInfo[] keyInfos)
@@ -1470,8 +1468,8 @@ private void SpawnStreetsweeperBots(IObjectStreetsweeperCrate crate, IPlayer act
 	string headColor = team == PlayerTeam.Team1 ? "ClothingBlue" : "ClothingRed";
 	string accessoryColor = team == PlayerTeam.Team1 ? "ClothingBlue" : "ClothingRed";
 	
-	// Use random gender instead of activator's gender
-	Gender gender = (Game.GetRandomNumber(0, 2) == 0) ? Gender.Male : Gender.Female;
+	// Use random gender
+	Gender gender = (rnd.Next(0, 2) == 0) ? Gender.Male : Gender.Female;
 	
 	// Create the bot profile
 	IProfile botProfile = new IProfile();
@@ -1506,8 +1504,10 @@ private void SpawnStreetsweeperBots(IObjectStreetsweeperCrate crate, IPlayer act
 		bot.SetProfile(botProfile);
 		
 		// Set max health to 21
-		bot.SetMaxHealth(21f);
-		bot.SetHealth(21f);
+		PlayerModifiers botMods = bot.GetModifiers();
+		botMods.MaxHealth = 21;
+		botMods.CurrentHealth = 21;
+		bot.SetModifiers(botMods);
 		
 		// Give them weapon
 		bot.GiveWeaponItem(WeaponItem.CARBINE);
