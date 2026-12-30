@@ -177,6 +177,15 @@ private const float BEAST_ROCK_AIR_DRAG = 0.02f;
 private const float BEAST_ROCK_LAUNCH_BOOST = 1.5f;
 private const float BEAST_ROCK_MAX_FRAME_MS = 50f;
 
+// Beast Titan aim line
+private const string BEAST_AIM_DOT_TEXT = ".";
+private const float BEAST_AIM_DOT_SCALE = 1.4f;
+private const float BEAST_AIM_DOT_OFFSET_Y = 2f;      // Raise/lower if dots sit off the real path
+private const int BEAST_AIM_DOT_COUNT = 100;           // Dots for the large rock
+private const int BEAST_AIM_DOT_COUNT_SMALL = 18;     // Dots per edge line for small rocks
+private const float BEAST_AIM_SIM_DT = 1f / 60f;      // Same step size as the flying rock
+private const int BEAST_AIM_STEPS_PER_DOT = 3;        // One dot every 0.05 s of flight
+
 // Beast Titan rock fragments
 private const int BEAST_ROCK_FRAGMENT_COUNT = 7;
 private const float BEAST_FRAGMENT_LIFETIME = 700f;
@@ -369,6 +378,15 @@ private List<IObject> beastPendingShurikens = new List<IObject>(); // Shurikens 
 private float beastRockUnitsPerMeter = BEAST_ROCK_UNITS_PER_METER; // Auto-calibrated units per meter
 private float beastRockLastGameTime = 0f; // Track game time for slow motion support
 
+// Beast Titan aim line state
+private Dictionary<int, List<IObjectText>> beastAimDots = new Dictionary<int, List<IObjectText>>();
+private Dictionary<int, Vector2> beastAimLastDir = new Dictionary<int, Vector2>();    // Last aim direction while aiming
+private Dictionary<int, float> beastAimLastTime = new Dictionary<int, float>();       // When it was sampled
+// Measured from real throws, so the line matches the game's throw (defaults used until the first throw)
+private float beastAimThrowSpeedMs = BEAST_FALLBACK_THROW_MS;
+private float beastAimAngleOffset = 0f;                        // Radians, positive = above aim
+private Vector2 beastAimSpawnOffset = new Vector2(8f, 12f);    // X is forward
+
 // Beast Titan bot AI state
 private enum BeastBotMode { None, Pickup, Throw, Flee }
 private Dictionary<int, BeastBotMode> beastTitanBotMode = new Dictionary<int, BeastBotMode>(); // Current bot mode
@@ -503,6 +521,9 @@ public void OnStartup()
     
     // Beast Titan rock update with game time for slow motion support
     Events.UpdateCallback.Start(OnBeastRockUpdate, 0); // every tick, so rocks stay smooth in slow-mo
+    
+    // Beast Titan aim line
+    Events.UpdateCallback.Start(OnBeastAimLineUpdate, 20);
     
     // Set up key input callback for Attack Titan abilities
     Events.PlayerKeyInputCallback.Start(OnPlayerKeyInput);
@@ -7086,6 +7107,11 @@ private void CleanupCartTitanData(int playerId)
     beastTitanReservedShurikens.Remove(playerId);
     beastTitanTransformTime.Remove(playerId);
     
+    // Beast Titan aim line
+    ClearBeastAimLine(playerId);
+    beastAimLastDir.Remove(playerId);
+    beastAimLastTime.Remove(playerId);
+    
     // Beast Titan bot state
     beastTitanBotMode.Remove(playerId);
     beastTitanBotLastThrowTime.Remove(playerId);
@@ -7755,6 +7781,9 @@ private void ConvertShurikenToRock(IObject shuriken, int beastTitanId)
     Vector2 pos = shuriken.GetWorldPosition();
     Vector2 velMs = shuriken.GetLinearVelocity();
     
+    // Learn the real throw speed/angle for the aim line
+    CalibrateBeastAimLine(beastTitan, beastTitanId, pos, velMs);
+    
     // Safety net: if no real velocity, use aim direction
     if (velMs.LengthSquared() < BEAST_MIN_REAL_THROW_MS * BEAST_MIN_REAL_THROW_MS)
     {
@@ -7815,13 +7844,10 @@ private void SpawnBeastSmallRocks(Vector2 pos, Vector2 vel, bool fire, int owner
 {
     // Spawn 9 small rocks in a spread pattern
     float baseAngle = (float)Math.Atan2(vel.Y, vel.X);
-    float spreadAngle = 0.5f; // ~28 degrees total spread
-    float angleStep = spreadAngle / 4f; // 9 rocks: -4, -3, -2, -1, 0, 1, 2, 3, 4 steps
     
     for (int i = 0; i < BEAST_ROCK_SMALL_COUNT; i++)
     {
-        int offset = i - 4; // Center at 0
-        float angle = baseAngle + (offset * angleStep);
+        float angle = baseAngle + BeastSmallRockAngle(i);
         float speed = vel.Length();
         
         Vector2 rockVel = new Vector2((float)Math.Cos(angle) * speed, (float)Math.Sin(angle) * speed);
@@ -7830,6 +7856,14 @@ private void SpawnBeastSmallRocks(Vector2 pos, Vector2 vel, bool fire, int owner
         rock.OwnerId = ownerId;
         beastRocks.Add(rock);
     }
+}
+
+// Angle of small rock i relative to the throw direction (used by the throw and the aim line)
+private float BeastSmallRockAngle(int i)
+{
+    float spreadAngle = 0.5f;
+    float angleStep = spreadAngle / 4f;
+    return (i - 4) * angleStep;
 }
 
 private BeastRockState CreateBeastRockText(Vector2 pos, Vector2 vel, bool fire, float scale, bool isFragment, bool isLarge)
@@ -8100,6 +8134,152 @@ private void ShatterBeastRock(BeastRockState r, Vector2 at, Vector2 impactVel)
         piece.OwnerId = r.OwnerId;
         beastRocks.Add(piece);
     }
+}
+
+// ============================================================
+// BEAST TITAN AIM LINE
+// ============================================================
+
+private void OnBeastAimLineUpdate(float elapsed)
+{
+    // Remove lines whose owner is no longer a Beast Titan (died, reverted, left)
+    foreach (int id in new List<int>(beastAimDots.Keys))
+    {
+        if (!titanPlayers.ContainsKey(id) || titanPlayers[id] != TitanType.Beast) ClearBeastAimLine(id);
+    }
+    
+    foreach (var kvp in titanPlayers)
+    {
+        if (kvp.Value != TitanType.Beast) continue;
+        
+        int id = kvp.Key;
+        IPlayer p = Game.GetPlayer(id);
+        
+        bool aiming = p != null && !p.IsDead && !p.IsBot && p.IsManualAiming
+            && p.CurrentWeaponDrawn == WeaponItemType.Thrown
+            && p.CurrentThrownItem.WeaponItem == WeaponItem.SHURIKEN
+            && p.CurrentThrownItem.CurrentAmmo > 0;
+        
+        if (!aiming)
+        {
+            ClearBeastAimLine(id);
+            continue;
+        }
+        
+        DrawBeastAimLine(p, id);
+    }
+}
+
+private void DrawBeastAimLine(IPlayer p, int id)
+{
+    Vector2 aim = p.AimVector;
+    if (aim.LengthSquared() < 0.0001f) return;
+    aim.Normalize();
+    
+    beastAimLastDir[id] = aim;
+    beastAimLastTime[id] = Game.TotalElapsedGameTime;
+    
+    float facing = aim.X >= 0f ? 1f : -1f;
+    float angle = (float)Math.Atan2(aim.Y, aim.X) + beastAimAngleOffset * facing;
+    float speed = beastAimThrowSpeedMs * beastRockUnitsPerMeter * BEAST_ROCK_LAUNCH_BOOST;
+    Vector2 start = p.GetWorldPosition() + new Vector2(beastAimSpawnOffset.X * facing, beastAimSpawnOffset.Y);
+    
+    BeastRockMode mode = beastTitanRockMode.ContainsKey(id) ? beastTitanRockMode[id] : BeastRockMode.Large;
+    bool fire = beastTitanFireThrows.ContainsKey(id) && beastTitanFireThrows[id] > 0;
+    Color normal = fire ? new Color(255, 120, 20) : new Color(255, 255, 255);
+    
+    if (!beastAimDots.ContainsKey(id)) beastAimDots[id] = new List<IObjectText>();
+    List<IObjectText> dots = beastAimDots[id];
+    int used = 0;
+    
+    if (mode == BeastRockMode.Large)
+    {
+        used = PlotBeastPath(dots, used, start, angle, speed, BEAST_AIM_DOT_COUNT, id, true, normal);
+    }
+    else
+    {
+        // Small rocks: draw the two outer paths, the rocks fly between them
+        used = PlotBeastPath(dots, used, start, angle + BeastSmallRockAngle(0), speed, BEAST_AIM_DOT_COUNT_SMALL, id, false, normal);
+        used = PlotBeastPath(dots, used, start, angle + BeastSmallRockAngle(BEAST_ROCK_SMALL_COUNT - 1), speed, BEAST_AIM_DOT_COUNT_SMALL, id, false, normal);
+    }
+    
+    // Remove leftover dots (line got shorter)
+    for (int i = dots.Count - 1; i >= used; i--)
+    {
+        if (dots[i] != null && !dots[i].IsRemoved) dots[i].Remove();
+        dots.RemoveAt(i);
+    }
+}
+
+// Simulate one rock path and place dots along it. Returns the next free dot index.
+private int PlotBeastPath(List<IObjectText> dots, int used, Vector2 start, float angle, float speed,
+                          int dotCount, int ownerId, bool isLarge, Color normal)
+{
+    Vector2 pos = start;
+    Vector2 vel = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * speed;
+    
+    for (int d = 0; d < dotCount; d++)
+    {
+        IPlayer victim = null;
+        for (int s = 0; s < BEAST_AIM_STEPS_PER_DOT && victim == null; s++)
+        {
+            Vector2 prev = pos;
+            vel = StepBeastRockVelocity(vel, BEAST_AIM_SIM_DT);
+            pos = prev + vel * BEAST_AIM_SIM_DT;
+            victim = FindBeastRockHitPlayer(prev, pos, ownerId, isLarge);
+        }
+        
+        // Red dot where the rock would hit an enemy, and the line ends there
+        Color color = victim != null ? new Color(255, 40, 40) : normal;
+        SetBeastAimDot(dots, used++, pos + new Vector2(0f, BEAST_AIM_DOT_OFFSET_Y), color,
+                       victim != null ? BEAST_AIM_DOT_SCALE * 2f : BEAST_AIM_DOT_SCALE);
+        if (victim != null) break;
+    }
+    return used;
+}
+
+private void SetBeastAimDot(List<IObjectText> dots, int index, Vector2 pos, Color color, float scale)
+{
+    if (index >= dots.Count) dots.Add(null);
+    
+    IObjectText dot = dots[index];
+    if (dot == null || dot.IsRemoved)
+    {
+        dot = (IObjectText)Game.CreateObject("Text", pos);
+        dot.SetText(BEAST_AIM_DOT_TEXT);
+        dot.SetTextAlignment(TextAlignment.Middle);
+        dots[index] = dot;
+    }
+    dot.SetWorldPosition(pos);
+    dot.SetTextColor(color);
+    dot.SetTextScale(scale);
+}
+
+private void ClearBeastAimLine(int id)
+{
+    if (!beastAimDots.ContainsKey(id)) return;
+    foreach (IObjectText dot in beastAimDots[id])
+    {
+        if (dot != null && !dot.IsRemoved) dot.Remove();
+    }
+    beastAimDots.Remove(id);
+}
+
+private void CalibrateBeastAimLine(IPlayer titan, int id, Vector2 spawnPos, Vector2 velMs)
+{
+    // Only learn from a real throw that we were just aiming
+    if (titan.IsBot || velMs.LengthSquared() < BEAST_MIN_REAL_THROW_MS * BEAST_MIN_REAL_THROW_MS) return;
+    if (!beastAimLastTime.ContainsKey(id) || Game.TotalElapsedGameTime - beastAimLastTime[id] > 300f) return;
+    
+    Vector2 aim = beastAimLastDir[id];
+    float facing = aim.X >= 0f ? 1f : -1f;
+    float diff = (float)(Math.Atan2(velMs.Y, velMs.X) - Math.Atan2(aim.Y, aim.X));
+    diff = (float)Math.Atan2(Math.Sin(diff), Math.Cos(diff)); // Wrap to -PI..PI
+    
+    beastAimThrowSpeedMs = velMs.Length();
+    beastAimAngleOffset = diff * facing;
+    Vector2 offset = spawnPos - titan.GetWorldPosition();
+    beastAimSpawnOffset = new Vector2(offset.X * facing, offset.Y);
 }
 
 // ============================================================
