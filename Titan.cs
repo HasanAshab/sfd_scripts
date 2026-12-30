@@ -1,4 +1,4 @@
-﻿// Titan Transformation Script
+// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -219,6 +219,14 @@ private const float BEAST_TITAN_ENERGY_RECHARGE_BONUS = 1.10f;  // +110% energy 
 private const float CART_GUN_ENERGY_PER_BULLET_M60 = 0.06f;    // 6% per bullet
 private const float CART_GUN_ENERGY_PER_BULLET_SNIPER = 0.35f;  //35% per bullet
 
+// Cart Titan Air Gun (replaces M60)
+private const float CART_AIR_RANGE = 80f;
+private const float CART_AIR_HALF_ANGLE = 0.22f;        // radians, cone width
+private const float CART_AIR_PUSH_NEAR = 9f;            // push speed at muzzle
+private const float CART_AIR_PUSH_FAR = 4f;             // push speed at max range
+private const float CART_AIR_ENERGY_PER_SEC = 0.25f;    // fraction of max energy
+private const float CART_AIR_TICK = 50f;                // matches OnUpdate interval
+
 // Cart Titan uphead gun attach offset (above titan head)
 private const float CART_GUN_OFFSET_Y = 18f;
 
@@ -355,6 +363,8 @@ private Dictionary<int, float> cartTitanAimUpHoldTime = new Dictionary<int, floa
 private Dictionary<int, float> cartTitanAimDownHoldTime = new Dictionary<int, float>(); // Duration CROUCH held for aim down
 private Dictionary<int, IObjectText> cartTitanCrosshair = new Dictionary<int, IObjectText>(); // '+' crosshair text
 private Dictionary<int, float> cartTitanLastBulletFireTime = new Dictionary<int, float>(); // Throttle bullet fire & energy cost
+private Dictionary<int, float> cartAirNextFallTime = new Dictionary<int, float>(); // key = victim
+private Dictionary<int, float> cartAirNextSoundTime = new Dictionary<int, float>(); // key = titan
 
 // Cart Titan bot AI state
 private enum CrtBotMode { None, Rescue, Offensive }
@@ -6290,8 +6300,15 @@ private void CartTitanUpdateOffensive(IPlayer player, int playerId, float curren
     Vector2 aimDirection = new Vector2(player.FacingDirection * cosAngle, sinAngle);
     
     // ATTACK fire: drain energy per bullet and spawn projectile (can fire while adjusting aim / block held)
+    if (!isSniper)
+    {
+        if (!player.IsBot && player.KeyPressed(VirtualKey.ATTACK))
+            CartTitanFireAir(player, playerId, gunPos + aimDirection * 10f, aimDirection, currentTime);
+        return;
+    }
+
     bool attackHeld = !player.IsBot && player.KeyPressed(VirtualKey.ATTACK);
-    float fireInterval = isSniper ? 1500f : 40f;
+    float fireInterval = 1500f;
     bool canFire = attackHeld &&
         (!cartTitanLastBulletFireTime.ContainsKey(playerId) || currentTime - cartTitanLastBulletFireTime[playerId] >= fireInterval);
     
@@ -6299,9 +6316,7 @@ private void CartTitanUpdateOffensive(IPlayer player, int playerId, float curren
     if (canFire)
     {
         PlayerModifiers crtMods = player.GetModifiers();
-        float energyCost = isSniper
-            ? crtMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_SNIPER
-            : crtMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_M60;
+        float energyCost = crtMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_SNIPER;
         if (crtMods.CurrentEnergy < energyCost)
             canFire = false;
     }
@@ -6311,36 +6326,97 @@ private void CartTitanUpdateOffensive(IPlayer player, int playerId, float curren
         cartTitanLastBulletFireTime[playerId] = currentTime;
         
         Vector2 muzzlePos = gunPos + aimDirection * 10f;
-        if (isSniper)
-        {
-            Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDirection, ProjectilePowerup.Fire);
-            Game.PlaySound("Sniper", muzzlePos);
-        }
-        else
-        {
-            // Spawn 3 pistol projectiles on one fire with tight spread
-            float[] spreads = new float[] { -0.035f, 0f, 0.035f };
-            for (int i = 0; i < 3; i++)
-            {
-                float sAngle = spreads[i];
-                float c = (float)Math.Cos(sAngle);
-                float s = (float)Math.Sin(sAngle);
-                Vector2 spreadDir = new Vector2(aimDirection.X * c - aimDirection.Y * s, aimDirection.X * s + aimDirection.Y * c);
-                IProjectile proj = Game.SpawnProjectile(ProjectileItem.PISTOL, muzzlePos, spreadDir);
-                if (proj != null)
-                {
-                    proj.DamageDealtModifier = 0.04f;
-                }
-            }
-            Game.PlaySound("M60", muzzlePos);
-        }
+        Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDirection, ProjectilePowerup.Fire);
+        Game.PlaySound("Sniper", muzzlePos);
         
         PlayerModifiers fireMods = player.GetModifiers();
-        float fireCost = isSniper
-            ? fireMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_SNIPER
-            : fireMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_M60;
+        float fireCost = fireMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_SNIPER;
         fireMods.CurrentEnergy = Math.Max(0f, fireMods.CurrentEnergy - fireCost);
         player.SetModifiers(fireMods);
+    }
+}
+
+private Vector2 CartRotate(Vector2 v, float a)
+{
+    float c = (float)Math.Cos(a), s = (float)Math.Sin(a);
+    return new Vector2(v.X * c - v.Y * s, v.X * s + v.Y * c);
+}
+
+// Returns false if there is not enough energy
+private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector2 dir, float now)
+{
+    PlayerModifiers mods = titan.GetModifiers();
+    float cost = mods.MaxEnergy * CART_AIR_ENERGY_PER_SEC * (CART_AIR_TICK / 1000f);
+    if (mods.CurrentEnergy < cost) return false;
+    mods.CurrentEnergy = Math.Max(0f, mods.CurrentEnergy - cost);
+    titan.SetModifiers(mods);
+
+    CartTitanAirEffects(titanId, muzzle, dir, now);
+
+    float minDot = (float)Math.Cos(CART_AIR_HALF_ANGLE);
+    foreach (IPlayer p in Game.GetPlayers())
+    {
+        if (p == null || p.IsDead || p.IsRemoved) continue;
+        if (p.UniqueID == titanId || IsTeammate(titan, p)) continue;
+        if (cartTitanLiftedAlly.ContainsKey(titanId) && cartTitanLiftedAlly[titanId] != null
+            && cartTitanLiftedAlly[titanId].UniqueID == p.UniqueID) continue;
+
+        Vector2 center = p.GetWorldPosition() + new Vector2(0f, 8f);
+        Vector2 to = center - muzzle;
+        float dist = Vector2.Distance(muzzle, center);
+        if (dist > CART_AIR_RANGE || dist < 0.01f) continue;
+        if ((to.X * dir.X + to.Y * dir.Y) / dist < minDot) continue; // outside cone
+
+        RayCastInput wall = new RayCastInput(true)
+        {
+            ClosestHitOnly = true,
+            MaskBits = 0x0001,
+            FilterOnMaskBits = true
+        };
+        RayCastResult[] hits = Game.RayCast(muzzle, center, wall);
+        if (hits.Length > 0 && hits[0].Hit) continue; // wall blocks air
+
+        float speed = CART_AIR_PUSH_NEAR +
+            (CART_AIR_PUSH_FAR - CART_AIR_PUSH_NEAR) * (dist / CART_AIR_RANGE);
+        Vector2 vel = p.GetLinearVelocity();
+        // Raise speed along the blast up to the target, so it never stacks forever
+        float add = Math.Max(0f, speed - (vel.X * dir.X + vel.Y * dir.Y));
+        vel = vel + dir * add;
+        if (p.IsOnGround) vel = new Vector2(vel.X, Math.Max(vel.Y, 2.5f));
+
+        if (!cartAirNextFallTime.ContainsKey(p.UniqueID) || now >= cartAirNextFallTime[p.UniqueID])
+        {
+            cartAirNextFallTime[p.UniqueID] = now + 500f;
+            QuickCommand(p, new PlayerCommand(PlayerCommandType.Fall));
+        }
+        p.SetLinearVelocity(vel);
+        Game.PlayEffect(EffectName.DustTrail, p.GetWorldPosition());
+    }
+    return true;
+}
+
+private void CartTitanAirEffects(int titanId, Vector2 muzzle, Vector2 dir, float now)
+{
+    // Two wavefronts travelling outward, widening with the cone
+    float gap = CART_AIR_RANGE / 2f;
+    float phase = (now * 0.25f) % gap;
+    for (int w = 0; w < 2; w++)
+    {
+        float d = phase + w * gap;
+        for (int i = -1; i <= 1; i++)
+        {
+            float jitter = (float)(rnd.NextDouble() - 0.5) * 0.08f;
+            Vector2 pos = muzzle + CartRotate(dir, i * CART_AIR_HALF_ANGLE * 0.9f + jitter) * d;
+            Game.PlayEffect(i == 0 ? EffectName.Steam : EffectName.SmokeTrail, pos);
+        }
+    }
+    Game.PlayEffect(EffectName.Steam, muzzle); // nozzle puff
+
+    if (!cartAirNextSoundTime.ContainsKey(titanId) || now >= cartAirNextSoundTime[titanId])
+    {
+        cartAirNextSoundTime[titanId] = now + 200f;
+        Game.PlaySound("Flamethrower", muzzle); // verify this sound ID in game
+        Game.PlayEffect(EffectName.CameraShaker, muzzle, 1f, 150f, false);
     }
 }
 
@@ -6868,17 +6944,24 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     if (Math.Abs(desiredAngle - currentAngle) > 0.12f)
         return;
     
+    if (!isSniper)
+    {
+        if (Vector2.Distance(gunPos, enemyPos) > CART_AIR_RANGE) return;
+        float c = (float)Math.Cos(currentAngle), s = (float)Math.Sin(currentAngle);
+        Vector2 airDir = new Vector2(bot.FacingDirection * c, s);
+        CartTitanFireAir(bot, botId, gunPos + airDir * 10f, airDir, currentTime);
+        return;
+    }
+
     // Check fire interval
-    float fireInterval = isSniper ? 1500f : 40f;
+    float fireInterval = 1500f;
     if (cartTitanLastBulletFireTime.ContainsKey(botId) &&
         currentTime - cartTitanLastBulletFireTime[botId] < fireInterval)
         return;
     
     // Energy check: don't fire if not enough
     PlayerModifiers crtMods = bot.GetModifiers();
-    float energyCost = isSniper
-        ? crtMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_SNIPER
-        : crtMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_M60;
+    float energyCost = crtMods.MaxEnergy * CART_GUN_ENERGY_PER_BULLET_SNIPER;
     if (crtMods.CurrentEnergy < energyCost) return;
     
     // Compute current muzzle position and aim direction along the gun's physical direction
@@ -6907,29 +6990,8 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     
     // Fire & play sound!
     cartTitanLastBulletFireTime[botId] = currentTime;
-    if (isSniper)
-    {
-        Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDir, ProjectilePowerup.Fire);
-        Game.PlaySound("Sniper", muzzlePos);
-    }
-    else
-    {
-        // Spawn 3 pistol projectiles on one fire with tight spread
-        float[] spreads = new float[] { -0.035f, 0f, 0.035f };
-        for (int i = 0; i < 3; i++)
-        {
-            float sAngle = spreads[i];
-            float c = (float)Math.Cos(sAngle);
-            float s = (float)Math.Sin(sAngle);
-            Vector2 spreadDir = new Vector2(aimDir.X * c - aimDir.Y * s, aimDir.X * s + aimDir.Y * c);
-            IProjectile proj = Game.SpawnProjectile(ProjectileItem.PISTOL, muzzlePos, spreadDir);
-            if (proj != null)
-            {
-                proj.DamageDealtModifier = 0.04f;
-            }
-        }
-        Game.PlaySound("M60", muzzlePos);
-    }
+    Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDir, ProjectilePowerup.Fire);
+    Game.PlaySound("Sniper", muzzlePos);
     
     crtMods.CurrentEnergy = Math.Max(0f, crtMods.CurrentEnergy - energyCost);
     bot.SetModifiers(crtMods);
@@ -7078,6 +7140,7 @@ private void CleanupCartTitanData(int playerId)
     cartTitanAimUpHoldTime.Remove(playerId);
     cartTitanAimDownHoldTime.Remove(playerId);
     cartTitanLastBulletFireTime.Remove(playerId);
+    cartAirNextSoundTime.Remove(playerId);
     
     // Cart Titan bot state
     cartTitanBotMode.Remove(playerId);
