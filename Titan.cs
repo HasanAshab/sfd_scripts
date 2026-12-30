@@ -1,4 +1,4 @@
-// Titan Transformation Script
+﻿// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -8512,7 +8512,7 @@ private bool IsUnderMeleeThreatOfTitan(IPlayer player)
 
 // ---- Tuning ----
 private const int NURSE_COUNT = 1;                  // nurses per crate
-private const float NURSE_HP_BONUS = -0.40f;        // -40% health
+private const float NURSE_HP_BONUS = 0.01f;
 private const float NURSE_SPEED_BONUS = 0.50f;      // +50% speed
 private const float NURSE_SIZE = 0.97f;             // fixed size
 private const float NURSE_DANGER_RANGE = 40f;       // enemy this close = run (also cancels a revive)
