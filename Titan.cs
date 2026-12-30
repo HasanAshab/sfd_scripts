@@ -1,4 +1,4 @@
-﻿// Titan Transformation Script
+// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -3834,10 +3834,10 @@ public void OnUpdate(float elapsed)
             }
         }
         
-        // Human-form bots briefly flee from enemy titans; all team bots avoid former-teammate Pure Titans
+        // Human-form bots briefly flee from enemy titans; team bots don't target enemies within 30f of former-teammate Pure Titans
         if (player.IsBot && !titanPlayers.ContainsKey(playerId))
         {
-            AvoidFormerTeammatePureTitansTick(player, playerId, currentTime, false);
+            EnforcePureTitanNoTargetTick(player, playerId);
             HumanBotFearTick(player, playerId, currentTime);
         }
         else if (player.IsBot && titanPlayers.ContainsKey(playerId))
@@ -3845,7 +3845,7 @@ public void OnUpdate(float elapsed)
             TitanType botTitanType = titanPlayers[playerId];
             if (botTitanType == TitanType.Attack || botTitanType == TitanType.Jaw || botTitanType == TitanType.Armored)
             {
-                AvoidFormerTeammatePureTitansTick(player, playerId, currentTime, true);
+                EnforcePureTitanNoTargetTick(player, playerId);
             }
         }
         
@@ -3986,13 +3986,13 @@ private void CheckJawTitanBotTargeting(IPlayer jawBot, int jawBotId, float curre
     Vector2 jawPos = jawBot.GetWorldPosition();
     int jawFacing = jawBot.FacingDirection;
     
-    // Build list of alive enemies (excluding former-teammate Pure Titans)
+    // Build list of alive enemies (excluding enemies within 30f of former-teammate Pure Titans)
     IPlayer[] enemies = Game.GetPlayers().Where(p =>
         p != null &&
         !p.IsDead &&
         p.UniqueID != jawBotId &&
         p.GetTeam() != jawTeam &&
-        !IsFormerTeammatePureTitan(jawBot, p)
+        !IsProtectedByFormerTeammatePureTitan(jawBot, p)
     ).ToArray();
     
     if (enemies.Length == 0)
@@ -4168,7 +4168,7 @@ private void CheckAttackTitanBotHardening(IPlayer player, int playerId, float cu
     
     // Check offensive mode trigger: target is close (25f)
     IObject target = player.GetBotTarget();
-    if (target is IPlayer && IsFormerTeammatePureTitan(player, (IPlayer)target))
+    if (target is IPlayer && IsProtectedByFormerTeammatePureTitan(player, (IPlayer)target))
     {
         target = null;
     }
@@ -4632,7 +4632,7 @@ private void CheckArmoredTitanBotRush(IPlayer player, int playerId, float curren
         
         PlayerTeam otherTeam = otherPlayer.GetTeam();
         if (otherTeam == titanTeam || otherTeam == PlayerTeam.Independent) continue;
-        if (IsFormerTeammatePureTitan(player, otherPlayer)) continue;
+        if (IsProtectedByFormerTeammatePureTitan(player, otherPlayer)) continue;
         
         Vector2 otherPos = otherPlayer.GetWorldPosition();
         float distance = Vector2.Distance(titanPos, otherPos);
@@ -5588,12 +5588,10 @@ private void CleanupTitanData(int titanPlayerId)
     // Clean up Cart Titan data
     CleanupCartTitanData(titanPlayerId);
     
-    // Clean up Pure Titan bot melee action state and avoidance state
+    // Clean up Pure Titan bot melee action state and no-target state
     pureTitanBotAttackingPure.Remove(titanPlayerId);
     avoidingPureNoTargetBots.Remove(titanPlayerId);
     forcedAwayFromPureBots.Remove(titanPlayerId);
-    titanBotPureAvoidNextRepath.Remove(titanPlayerId);
-    titanBotPureFleeing.Remove(titanPlayerId);
     
     // Clean up bot detach check
     botLastDetachCheck.Remove(titanPlayerId);
@@ -6722,32 +6720,39 @@ private void CrtBotReleaseAimFreeze(IPlayer bot, int botId)
 }
 
 /// <summary>
-/// Offensive mode bot tick: runs away from close enemies (including former-teammate Pure Titans) while aiming & firing at valid targets.
+/// Offensive mode bot tick: runs away from close enemies to keep distance while continuously aiming & firing at valid targets.
 /// </summary>
 private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vector2 botPos)
 {
-    // Find all non-teammate alive players (for fleeing) and valid shootable enemies (excluding former-teammate Pure Titans)
-    List<IPlayer> threats = (from p in Game.GetPlayers()
+    // Find all alive valid enemies (excluding enemies within 30f of former-teammate Pure Titans) ordered by distance
+    List<IPlayer> enemies = (from p in Game.GetPlayers()
         let bt = bot.GetTeam()
         let pt = p.GetTeam()
         where p != null && !p.IsDead && !p.IsRemoved && p.UniqueID != botId &&
-              (bt == PlayerTeam.Independent ? true : pt != bt)
+              (bt == PlayerTeam.Independent ? true : pt != bt) &&
+              !IsProtectedByFormerTeammatePureTitan(bot, p)
         orderby Vector2.Distance(p.GetWorldPosition(), botPos) ascending
         select p).ToList();
     
-    if (threats.Count == 0)
+    if (enemies.Count == 0)
     {
         CrtBotReleaseAimFreeze(bot, botId);
+        BotBehaviorSet passiveBs = bot.GetBotBehaviorSet();
+        if (passiveBs.EliminateEnemies)
+        {
+            passiveBs.EliminateEnemies = false;
+            bot.SetBotBehaviorSet(passiveBs);
+        }
         return;
     }
     
-    IPlayer closestThreat = threats[0];
+    IPlayer closestEnemy = enemies[0];
     
-    // --- 1. Movement: Run away / kite if any threat (including former-teammate Pure Titans) is within avoidance range ---
-    bool enemyTooClose = Vector2.Distance(closestThreat.GetWorldPosition(), botPos) <= CRT_BOT_AVOID_ENEMY_RANGE;
+    // --- 1. Movement: Run away / kite if any enemy is within avoidance range ---
+    bool enemyTooClose = Vector2.Distance(closestEnemy.GetWorldPosition(), botPos) <= CRT_BOT_AVOID_ENEMY_RANGE;
     if (enemyTooClose)
     {
-        IObjectPathNode fleeNode = CrtBotFindFleeNode(bot, closestThreat.GetWorldPosition());
+        IObjectPathNode fleeNode = CrtBotFindFleeNode(bot, closestEnemy.GetWorldPosition());
         if (fleeNode != null)
         {
             BotBehaviorSet bS = bot.GetBotBehaviorSet();
@@ -6762,25 +6767,7 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
             bot.SetGuardTarget(fleeNode);
         }
     }
-    
-    List<IPlayer> enemies = threats.Where(p => !IsFormerTeammatePureTitan(bot, p)).ToList();
-    if (enemies.Count == 0)
-    {
-        CrtBotReleaseAimFreeze(bot, botId);
-        if (!enemyTooClose)
-        {
-            BotBehaviorSet passiveBs = bot.GetBotBehaviorSet();
-            if (passiveBs.EliminateEnemies)
-            {
-                passiveBs.EliminateEnemies = false;
-                bot.SetBotBehaviorSet(passiveBs);
-            }
-        }
-        return;
-    }
-    
-    IPlayer closestEnemy = enemies[0];
-    if (!enemyTooClose)
+    else
     {
         // Enemy is at a safe distance: move normally to patrol / engage
         BotBehaviorSet firebS = bot.GetBotBehaviorSet();
@@ -7162,11 +7149,10 @@ private Dictionary<int, float> humanBotFearNextCheck = new Dictionary<int, float
 private Dictionary<int, float> humanBotFearCooldownUntil = new Dictionary<int, float>();
 private float humanBotFearLastCleanup = 0f;
 
-// Former-teammate Pure Titan avoidance tracking (for human bots & Attack/Jaw/Armored bots)
+// Former-teammate Pure Titan no-target zone (for human bots & Attack/Jaw/Armored bots)
+private const float PURE_TITAN_NO_TARGET_RADIUS = 30f;
 private HashSet<int> avoidingPureNoTargetBots = new HashSet<int>();
 private HashSet<int> forcedAwayFromPureBots = new HashSet<int>();
-private Dictionary<int, float> titanBotPureAvoidNextRepath = new Dictionary<int, float>();
-private HashSet<int> titanBotPureFleeing = new HashSet<int>();
 
 private bool IsFormerTeammatePureTitan(IPlayer player, IPlayer target)
 {
@@ -7179,6 +7165,29 @@ private bool IsFormerTeammatePureTitan(IPlayer player, IPlayer target)
     return originalTeams.TryGetValue(targetId, out targetOrigTeam) && targetOrigTeam == myTeam;
 }
 
+private bool IsProtectedByFormerTeammatePureTitan(IPlayer player, IPlayer target)
+{
+    if (player == null || target == null) return false;
+    if (IsFormerTeammatePureTitan(player, target)) return true;
+
+    PlayerTeam myTeam = originalTeams.ContainsKey(player.UniqueID) ? originalTeams[player.UniqueID] : player.GetTeam();
+    if (myTeam == PlayerTeam.Independent || myTeam == PlayerTeam.Team4) return false;
+
+    Vector2 targetPos = target.GetWorldPosition();
+    foreach (var kv in titanPlayers)
+    {
+        if (kv.Value != TitanType.Pure) continue;
+        IPlayer pure = Game.GetPlayer(kv.Key);
+        if (pure == null || pure.IsDead || pure.IsRemoved) continue;
+        PlayerTeam pureOrigTeam;
+        if (!originalTeams.TryGetValue(kv.Key, out pureOrigTeam) || pureOrigTeam != myTeam) continue;
+
+        if (Vector2.Distance(targetPos, pure.GetWorldPosition()) <= PURE_TITAN_NO_TARGET_RADIUS)
+            return true;
+    }
+    return false;
+}
+
 private IPlayer FindClosestValidEnemy(IPlayer bot, int botId)
 {
     Vector2 botPos = bot.GetWorldPosition();
@@ -7187,7 +7196,7 @@ private IPlayer FindClosestValidEnemy(IPlayer bot, int botId)
     foreach (IPlayer p in Game.GetPlayers())
     {
         if (p == null || p.IsDead || p.IsRemoved || p.UniqueID == botId) continue;
-        if (IsTeammate(bot, p) || IsFormerTeammatePureTitan(bot, p)) continue;
+        if (IsTeammate(bot, p) || IsProtectedByFormerTeammatePureTitan(bot, p)) continue;
         float dist = Vector2.Distance(botPos, p.GetWorldPosition());
         if (dist < bestDist)
         {
@@ -7198,30 +7207,7 @@ private IPlayer FindClosestValidEnemy(IPlayer bot, int botId)
     return best;
 }
 
-private IPlayer FindNearbyFormerTeammatePureTitan(IPlayer bot, float range)
-{
-    Vector2 botPos = bot.GetWorldPosition();
-    IPlayer best = null;
-    float bestDist = float.MaxValue;
-    foreach (var kv in titanPlayers)
-    {
-        if (kv.Value != TitanType.Pure) continue;
-        IPlayer pure = Game.GetPlayer(kv.Key);
-        if (pure == null || pure.IsDead || pure.IsRemoved) continue;
-        if (!IsFormerTeammatePureTitan(bot, pure)) continue;
-        Vector2 purePos = pure.GetWorldPosition();
-        if (Math.Abs(purePos.Y - botPos.Y) > FEAR_Y_TOLERANCE) continue;
-        float dist = Vector2.Distance(botPos, purePos);
-        if (dist <= range && dist < bestDist)
-        {
-            bestDist = dist;
-            best = pure;
-        }
-    }
-    return best;
-}
-
-private void AvoidFormerTeammatePureTitansTick(IPlayer bot, int botId, float currentTime, bool handleTitanFlee)
+private void EnforcePureTitanNoTargetTick(IPlayer bot, int botId)
 {
     // Quick exit if there are no living former-teammate Pure Titans for this bot
     bool anyFormerPure = false;
@@ -7242,21 +7228,6 @@ private void AvoidFormerTeammatePureTitansTick(IPlayer bot, int botId, float cur
         {
             bot.SetForcedBotTarget(null);
         }
-        if (titanBotPureFleeing.Remove(botId))
-        {
-            BotBehaviorSet bS = bot.GetBotBehaviorSet();
-            if (bS != null)
-            {
-                bS.EliminateEnemies = !avoidingPureNoTargetBots.Contains(botId);
-                bS.MeleeUsage = true;
-                bS.MeleeWeaponUsage = true;
-                bS.ChaseRange = 0;
-                bS.GuardRange = 0;
-                bS.ChokePointPlayerCountThreshold = 1;
-                bot.SetBotBehaviorSet(bS);
-            }
-            bot.SetGuardTarget(null);
-        }
         if (avoidingPureNoTargetBots.Remove(botId) && !humanBotFear.ContainsKey(botId))
         {
             BotBehaviorSet bS = bot.GetBotBehaviorSet();
@@ -7269,9 +7240,9 @@ private void AvoidFormerTeammatePureTitansTick(IPlayer bot, int botId, float cur
         return;
     }
 
-    // 1. Ensure bot never targets a former-teammate Pure Titan
+    // Do not target any enemy within 30f of a former-teammate Pure Titan (nor the Pure Titan itself)
     IPlayer curTarget = bot.GetBotTarget() as IPlayer;
-    if (curTarget != null && IsFormerTeammatePureTitan(bot, curTarget))
+    if (curTarget != null && IsProtectedByFormerTeammatePureTitan(bot, curTarget))
     {
         IPlayer validEnemy = FindClosestValidEnemy(bot, botId);
         if (validEnemy != null)
@@ -7301,7 +7272,7 @@ private void AvoidFormerTeammatePureTitansTick(IPlayer bot, int botId, float cur
             forcedAwayFromPureBots.Remove(botId);
         }
     }
-    else if (avoidingPureNoTargetBots.Contains(botId) && !titanBotPureFleeing.Contains(botId) && !humanBotFear.ContainsKey(botId))
+    else if (avoidingPureNoTargetBots.Contains(botId) && !humanBotFear.ContainsKey(botId))
     {
         if (FindClosestValidEnemy(bot, botId) != null)
         {
@@ -7313,59 +7284,6 @@ private void AvoidFormerTeammatePureTitansTick(IPlayer bot, int botId, float cur
                 bot.SetBotBehaviorSet(bS);
             }
         }
-    }
-
-    // 2. Humanoid titan bots (Attack, Jaw, Armored) also flee from nearby former-teammate Pure Titans
-    if (!handleTitanFlee) return;
-    if (bot.IsDead || bot.IsRemoved || !bot.IsInputEnabled || bot.IsCaughtByPlayerInGrab) return;
-    if (jawTitanHuntVictim.ContainsKey(botId) || titanGrabDamage.ContainsKey(botId)) return;
-    if (armoredTitanIsRushing.ContainsKey(botId) && armoredTitanIsRushing[botId]) return;
-
-    bool fleeing = titanBotPureFleeing.Contains(botId);
-    float range = fleeing ? (FEAR_TRIGGER_RANGE * FEAR_RELEASE_RANGE_MULT) : FEAR_TRIGGER_RANGE;
-    IPlayer nearPure = FindNearbyFormerTeammatePureTitan(bot, range);
-
-    if (nearPure != null)
-    {
-        float nextRepath;
-        if (!fleeing || !titanBotPureAvoidNextRepath.TryGetValue(botId, out nextRepath) || currentTime >= nextRepath)
-        {
-            titanBotPureAvoidNextRepath[botId] = currentTime + FEAR_REPATH_INTERVAL;
-            IObjectPathNode fleeNode = HumanBotFindFleeNode(bot, nearPure.GetWorldPosition());
-            if (fleeNode != null)
-            {
-                titanBotPureFleeing.Add(botId);
-                BotBehaviorSet bS = bot.GetBotBehaviorSet();
-                if (bS != null)
-                {
-                    bS.EliminateEnemies = false;
-                    bS.MeleeUsage = false;
-                    bS.MeleeWeaponUsage = false;
-                    bS.ChaseRange = 20;
-                    bS.GuardRange = 9;
-                    bS.ChokePointPlayerCountThreshold = 0;
-                    bot.SetBotBehaviorSet(bS);
-                }
-                bot.SetGuardTarget(fleeNode);
-            }
-        }
-    }
-    else if (fleeing)
-    {
-        titanBotPureFleeing.Remove(botId);
-        titanBotPureAvoidNextRepath.Remove(botId);
-        BotBehaviorSet bS = bot.GetBotBehaviorSet();
-        if (bS != null)
-        {
-            bS.EliminateEnemies = !avoidingPureNoTargetBots.Contains(botId);
-            bS.MeleeUsage = true;
-            bS.MeleeWeaponUsage = true;
-            bS.ChaseRange = 0;
-            bS.GuardRange = 0;
-            bS.ChokePointPlayerCountThreshold = 1;
-            bot.SetBotBehaviorSet(bS);
-        }
-        bot.SetGuardTarget(null);
     }
 }
 
@@ -7447,31 +7365,25 @@ private void HumanBotFearTick(IPlayer bot, int botId, float currentTime)
         return;
     }
 
+    float nextCheck;
+    if (humanBotFearNextCheck.TryGetValue(botId, out nextCheck) && currentTime < nextCheck) return;
+    humanBotFearNextCheck[botId] = currentTime + FEAR_CHECK_INTERVAL;
+
+    float cooldownUntil;
+    if (humanBotFearCooldownUntil.TryGetValue(botId, out cooldownUntil) && currentTime < cooldownUntil) return;
+
     if (bot.IsDead || bot.IsRemoved || bot.IsFalling || bot.IsCaughtByPlayerInGrab || !bot.IsInputEnabled) return;
 
     BotBehavior beh = bot.GetBotBehavior();
     if (beh == null || !beh.Active || beh.PredefinedAI == PredefinedAIType.ZombieA) return;
 
-    // Former-teammate Pure Titans always trigger fleeing (bypass cooldown and brave roll)
-    IPlayer pureThreat = FindNearbyFormerTeammatePureTitan(bot, FEAR_TRIGGER_RANGE);
-    IPlayer threat = pureThreat;
-    if (threat == null)
+    IPlayer threat = HumanBotFindThreateningTitan(bot, botId, FEAR_TRIGGER_RANGE);
+    if (threat == null) return;
+
+    if (rnd.NextDouble() > FEAR_START_CHANCE)
     {
-        float nextCheck;
-        if (humanBotFearNextCheck.TryGetValue(botId, out nextCheck) && currentTime < nextCheck) return;
-        humanBotFearNextCheck[botId] = currentTime + FEAR_CHECK_INTERVAL;
-
-        float cooldownUntil;
-        if (humanBotFearCooldownUntil.TryGetValue(botId, out cooldownUntil) && currentTime < cooldownUntil) return;
-
-        threat = HumanBotFindThreateningTitan(bot, botId, FEAR_TRIGGER_RANGE);
-        if (threat == null) return;
-
-        if (rnd.NextDouble() > FEAR_START_CHANCE)
-        {
-            humanBotFearCooldownUntil[botId] = currentTime + FEAR_BRAVE_COOLDOWN;
-            return;
-        }
+        humanBotFearCooldownUntil[botId] = currentTime + FEAR_BRAVE_COOLDOWN;
+        return;
     }
 
     IObjectPathNode fearStartNode = HumanBotFindFleeNode(bot, threat.GetWorldPosition());
@@ -8361,24 +8273,18 @@ private void BeastTitanBotUpdate(IPlayer bot, int botId, float currentTime)
         return;
     }
     
-    // 2) Find closest valid enemy (excluding former-teammate Pure Titans) and closest close threat (for fleeing)
+    // 2) Find closest valid enemy (excluding enemies within 30f of former-teammate Pure Titans)
     IPlayer closestEnemy = null;
     float closestDist = float.MaxValue;
-    IPlayer closestThreat = null;
-    float closestThreatDist = float.MaxValue;
     
     foreach (IPlayer p in Game.GetPlayers())
     {
         if (p == null || p.IsDead || p.UniqueID == botId) continue;
         if (p.GetTeam() == bot.GetTeam()) continue;
+        if (IsProtectedByFormerTeammatePureTitan(bot, p)) continue;
         
         float dist = Vector2.Distance(p.GetWorldPosition(), botPos);
-        if (dist < closestThreatDist)
-        {
-            closestThreatDist = dist;
-            closestThreat = p;
-        }
-        if (!IsFormerTeammatePureTitan(bot, p) && dist < closestDist)
+        if (dist < closestDist)
         {
             closestDist = dist;
             closestEnemy = p;
@@ -8390,8 +8296,8 @@ private void BeastTitanBotUpdate(IPlayer bot, int botId, float currentTime)
     bool hasShurikens = thrown.WeaponItem == WeaponItem.SHURIKEN && thrown.CurrentAmmo > 0;
     bool wantsMoreShurikens = !(thrown.WeaponItem == WeaponItem.SHURIKEN && thrown.CurrentAmmo >= thrown.MaxCarriedAmmo);
     
-    // 3) Decide mode - FLEE takes priority over everything when any threat (including former-teammate Pure Titans) is too close
-    if (closestThreat != null && closestThreatDist <= BEAST_BOT_FLEE_RANGE)
+    // 3) Decide mode - FLEE takes priority over everything when enemy is too close
+    if (closestEnemy != null && closestDist <= BEAST_BOT_FLEE_RANGE)
     {
         beastTitanBotMode[botId] = BeastBotMode.Flee;
         BeastBotExecuteFlee(bot, botId, botPos);
