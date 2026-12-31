@@ -222,8 +222,12 @@ private const float CART_GUN_ENERGY_PER_BULLET_SNIPER = 0.35f;  //35% per bullet
 // Cart Titan Air Gun (replaces M60)
 private const float CART_AIR_RANGE = 80f;
 private const float CART_AIR_HALF_ANGLE = 0.22f;        // radians, cone width
-private const float CART_AIR_PUSH_NEAR = 9f;            // push speed at muzzle
-private const float CART_AIR_PUSH_FAR = 4f;             // push speed at max range
+private const float CART_AIR_PUSH_NEAR = 11f;           // point blank
+private const float CART_AIR_PUSH_FAR = 3f;             // max range
+private const float CART_AIR_DIST_CURVE = 1.6f;         // higher = force drops off faster
+private const float CART_AIR_SPEED_INFLUENCE = 1f;      // 0 = ignore target speed
+private const float CART_AIR_SPEED_MIN_MULT = 0.5f;
+private const float CART_AIR_SPEED_MAX_MULT = 1.8f;
 private const float CART_AIR_ENERGY_PER_SEC = 0.25f;    // fraction of max energy
 private const float CART_AIR_TICK = 50f;                // matches OnUpdate interval
 
@@ -6344,6 +6348,17 @@ private Vector2 CartRotate(Vector2 v, float a)
     return new Vector2(v.X * c - v.Y * s, v.X * s + v.Y * c);
 }
 
+private float CartAirSpeedMultiplier(IPlayer target)
+{
+    PlayerModifiers m = target.GetModifiers();
+    // Negative means unset, so treat it as the default 1.0
+    float run = m.RunSpeedModifier < 0 ? 1f : m.RunSpeedModifier;
+    float sprint = m.SprintSpeedModifier < 0 ? 1f : m.SprintSpeedModifier;
+    float avg = (run + sprint) / 2f;
+    float mult = 1f + (avg - 1f) * CART_AIR_SPEED_INFLUENCE;
+    return MathHelper.Clamp(mult, CART_AIR_SPEED_MIN_MULT, CART_AIR_SPEED_MAX_MULT);
+}
+
 // Returns false if there is not enough energy
 private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector2 dir, float now)
 {
@@ -6378,8 +6393,10 @@ private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector
         RayCastResult[] hits = Game.RayCast(muzzle, center, wall);
         if (hits.Length > 0 && hits[0].Hit) continue; // wall blocks air
 
-        float speed = CART_AIR_PUSH_NEAR +
-            (CART_AIR_PUSH_FAR - CART_AIR_PUSH_NEAR) * (dist / CART_AIR_RANGE);
+        float closeness = MathHelper.Clamp(1f - dist / CART_AIR_RANGE, 0f, 1f);
+        float distForce = CART_AIR_PUSH_FAR +
+            (CART_AIR_PUSH_NEAR - CART_AIR_PUSH_FAR) * (float)Math.Pow(closeness, CART_AIR_DIST_CURVE);
+        float speed = distForce * CartAirSpeedMultiplier(p);
         Vector2 vel = p.GetLinearVelocity();
         // Raise speed along the blast up to the target, so it never stacks forever
         float add = Math.Max(0f, speed - (vel.X * dir.X + vel.Y * dir.Y));
