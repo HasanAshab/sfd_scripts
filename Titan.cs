@@ -230,6 +230,7 @@ private const float CART_AIR_SPEED_MIN_MULT = 0.5f;
 private const float CART_AIR_SPEED_MAX_MULT = 1.8f;
 private const float CART_AIR_ENERGY_PER_SEC = 0.25f;    // fraction of max energy
 private const float CART_AIR_TICK = 50f;                // matches OnUpdate interval
+private const float CART_AIR_BODY_PAD = 6f;             // body width tolerance
 
 // Cart Titan uphead gun attach offset (above titan head)
 private const float CART_GUN_OFFSET_Y = 18f;
@@ -6359,6 +6360,36 @@ private float CartAirSpeedMultiplier(IPlayer target)
     return MathHelper.Clamp(mult, CART_AIR_SPEED_MIN_MULT, CART_AIR_SPEED_MAX_MULT);
 }
 
+// Tests feet, middle and head instead of only the center
+private bool CartAirHits(Vector2 origin, Vector2 dir, IPlayer p, out float hitDist)
+{
+    hitDist = 0f;
+    float tan = (float)Math.Tan(CART_AIR_HALF_ANGLE);
+    float[] heights = new float[] { 2f, 8f, 14f };
+    foreach (float h in heights)
+    {
+        Vector2 point = p.GetWorldPosition() + new Vector2(0f, h);
+        Vector2 to = point - origin;
+        float forward = to.X * dir.X + to.Y * dir.Y;
+        float side = Math.Abs(to.X * dir.Y - to.Y * dir.X);
+        if (forward <= 0f || forward > CART_AIR_RANGE) continue;
+        if (side > forward * tan + CART_AIR_BODY_PAD) continue;
+
+        RayCastInput wall = new RayCastInput(true)
+        {
+            ClosestHitOnly = true,
+            MaskBits = 0x0001,
+            FilterOnMaskBits = true
+        };
+        RayCastResult[] hits = Game.RayCast(origin, point, wall);
+        if (hits.Length > 0 && hits[0].Hit) continue;
+
+        hitDist = Vector2.Distance(origin, point);
+        return true;
+    }
+    return false;
+}
+
 // Returns false if there is not enough energy
 private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector2 dir, float now)
 {
@@ -6370,7 +6401,6 @@ private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector
 
     CartTitanAirEffects(titanId, muzzle, dir, now);
 
-    float minDot = (float)Math.Cos(CART_AIR_HALF_ANGLE);
     foreach (IPlayer p in Game.GetPlayers())
     {
         if (p == null || p.IsDead || p.IsRemoved) continue;
@@ -6378,20 +6408,9 @@ private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector
         if (cartTitanLiftedAlly.ContainsKey(titanId) && cartTitanLiftedAlly[titanId] != null
             && cartTitanLiftedAlly[titanId].UniqueID == p.UniqueID) continue;
 
-        Vector2 center = p.GetWorldPosition() + new Vector2(0f, 8f);
-        Vector2 to = center - muzzle;
-        float dist = Vector2.Distance(muzzle, center);
-        if (dist > CART_AIR_RANGE || dist < 0.01f) continue;
-        if ((to.X * dir.X + to.Y * dir.Y) / dist < minDot) continue; // outside cone
-
-        RayCastInput wall = new RayCastInput(true)
-        {
-            ClosestHitOnly = true,
-            MaskBits = 0x0001,
-            FilterOnMaskBits = true
-        };
-        RayCastResult[] hits = Game.RayCast(muzzle, center, wall);
-        if (hits.Length > 0 && hits[0].Hit) continue; // wall blocks air
+        Vector2 origin = muzzle - dir * 10f; // gun position, so close targets count
+        float dist;
+        if (!CartAirHits(origin, dir, p, out dist)) continue;
 
         float closeness = MathHelper.Clamp(1f - dist / CART_AIR_RANGE, 0f, 1f);
         float distForce = CART_AIR_PUSH_FAR +
@@ -6401,7 +6420,11 @@ private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector
         // Raise speed along the blast up to the target, so it never stacks forever
         float add = Math.Max(0f, speed - (vel.X * dir.X + vel.Y * dir.Y));
         vel = vel + dir * add;
-        if (p.IsOnGround) vel = new Vector2(vel.X, Math.Max(vel.Y, 2.5f));
+        if (p.IsOnGround)
+        {
+            p.SetWorldPosition(p.GetWorldPosition() + new Vector2(0f, 2f)); // unstick from floor
+            vel = new Vector2(vel.X, Math.Max(vel.Y, 2.5f));
+        }
 
         if (!cartAirNextFallTime.ContainsKey(p.UniqueID) || now >= cartAirNextFallTime[p.UniqueID])
         {
@@ -6409,6 +6432,13 @@ private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector
             QuickCommand(p, new PlayerCommand(PlayerCommandType.Fall));
         }
         p.SetLinearVelocity(vel);
+        IPlayer target = p;
+        Vector2 pushVel = vel;
+        Events.UpdateCallback.Start((float dt) =>
+        {
+            if (target != null && !target.IsDead && !target.IsRemoved)
+                target.SetLinearVelocity(pushVel);
+        }, 20, 1);
         Game.PlayEffect(EffectName.DustTrail, p.GetWorldPosition());
     }
     return true;
