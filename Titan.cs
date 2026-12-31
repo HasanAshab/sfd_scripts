@@ -1,4 +1,4 @@
-// Titan Transformation Script
+﻿// Titan Transformation Script
 // When a player picks up strength boost, they transform into a Titan with enhanced abilities
 // Titan Types: Pure Titan (50% chance) and Attack Titan (50% chance)
 
@@ -230,7 +230,7 @@ private const float CART_AIR_SPEED_MIN_MULT = 0.5f;
 private const float CART_AIR_SPEED_MAX_MULT = 1.8f;
 private const float CART_AIR_ENERGY_PER_SEC = 0.25f;    // fraction of max energy
 private const float CART_AIR_TICK = 50f;                // matches OnUpdate interval
-private const float CART_AIR_BODY_PAD = 6f;             // body width tolerance
+private const float CART_AIR_BODY_PAD = 3.5f;             // body width tolerance
 
 // Cart Titan uphead gun attach offset (above titan head)
 private const float CART_GUN_OFFSET_Y = 18f;
