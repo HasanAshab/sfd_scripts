@@ -257,6 +257,7 @@ private const float CRT_BOT_RESCUE_HP_TRIGGER     = 0.30f; // Ally HP% to trigge
 private const float CRT_BOT_RESCUE_HP_RELEASE     = 0.80f; // Ally HP% to leave Rescue mode
 private const float CRT_BOT_AVOID_ENEMY_RANGE     = 80f;   // Enemy detection radius for path-node avoidance
 private const float CRT_BOT_M60_RANGE             = 55f;   // Switch to M60 if an enemy is within this range (otherwise Sniper)
+private const float CRT_BOT_GUN_SWITCH_DELAY      = 1000f; // Delay (ms) before bot can switch gun mode again
 private const float CRT_BOT_OFFENSIVE_FIRE_CHANCE = 0.70f; // 70% → fire, 30% → avoid
 private const float CRT_BOT_FIRE_ACCURACY         = 0.9f; // 90% accuracy (random aim spread when missing)
 private const float CRT_BOT_AIM_SPREAD_MAX        = 0.45f; // Max aim angle error (radians) at 0% accuracy
@@ -375,6 +376,7 @@ private Dictionary<int, float> cartTitanBotLastBehCheck = new Dictionary<int, fl
 private Dictionary<int, bool> cartTitanBotIsAvoiding = new Dictionary<int, bool>(); // Is currently avoiding (vs firing)?
 private Dictionary<int, int> cartTitanBotLockedEnemy = new Dictionary<int, int>(); // Locked target ID for bullet-type decision
 private Dictionary<int, bool> cartTitanBotLockedIsSniper = new Dictionary<int, bool>(); // Locked bullet type for current target
+private Dictionary<int, float> cartTitanBotLastGunSwitchTime = new Dictionary<int, float>(); // Rate-limit bot gun mode switching
 // Bots whose input was disabled by the aim code (so only that freeze is undone)
 private HashSet<int> cartTitanBotAimFrozen = new HashSet<int>();
 private const float CRT_BOT_AIM_DEADZONE = 0.03f; // radians; smaller errors don't move the pipe
@@ -6882,10 +6884,17 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     // Determine bullet type: always prefer Sniper unless an enemy is closer than CRT_BOT_M60_RANGE (then M60)
     bool useSniper = Vector2.Distance(closestEnemy.GetWorldPosition(), botPos) > CRT_BOT_M60_RANGE;
     
-    // Switch gun if needed
+    // Switch gun if needed (with 1 second cooldown for bots)
     bool currentSniper = cartTitanGunIsSniper.ContainsKey(botId) && cartTitanGunIsSniper[botId];
     if (useSniper != currentSniper)
-        CartTitanSwitchGun(botId, useSniper);
+    {
+        float lastSwitch;
+        if (!cartTitanBotLastGunSwitchTime.TryGetValue(botId, out lastSwitch) || currentTime - lastSwitch >= CRT_BOT_GUN_SWITCH_DELAY)
+        {
+            CartTitanSwitchGun(botId, useSniper);
+            cartTitanBotLastGunSwitchTime[botId] = currentTime;
+        }
+    }
     
     bool isSniper = cartTitanGunIsSniper.ContainsKey(botId) && cartTitanGunIsSniper[botId];
     
@@ -7150,6 +7159,7 @@ private void CleanupCartTitanData(int playerId)
     cartTitanBotIsAvoiding.Remove(playerId);
     cartTitanBotLockedEnemy.Remove(playerId);
     cartTitanBotLockedIsSniper.Remove(playerId);
+    cartTitanBotLastGunSwitchTime.Remove(playerId);
     
     // Beast Titan state
     beastTitanRockMode.Remove(playerId);
