@@ -6429,7 +6429,7 @@ private bool CartTitanFireAir(IPlayer titan, int titanId, Vector2 muzzle, Vector
         if (!cartAirNextFallTime.ContainsKey(p.UniqueID) || now >= cartAirNextFallTime[p.UniqueID])
         {
             cartAirNextFallTime[p.UniqueID] = now + 500f;
-            QuickCommand(p, new PlayerCommand(PlayerCommandType.Fall));
+            // QuickCommand(p, new PlayerCommand(PlayerCommandType.Fall));
         }
         p.SetLinearVelocity(vel);
         IPlayer target = p;
