@@ -79,6 +79,19 @@ public void OnStartup()
     if (!m_storage.TryGetItemLong(STORAGE_END_KEY, out m_warEndTicks))
         m_warEndTicks = 0L;
 
+    // If the timer ended more than 10 minutes ago, reset it
+    if (m_warEndTicks > 0L)
+    {
+        long now = System.DateTime.UtcNow.Ticks;
+        long timeSinceEnd = now - m_warEndTicks;
+        long tenMinutesInTicks = 10L * System.TimeSpan.TicksPerMinute;
+        
+        if (timeSinceEnd > tenMinutesInTicks)
+        {
+            ClearTimer();
+        }
+    }
+
     m_updateCallback  = Events.UpdateCallback.Start(OnUpdate, 0);
     m_messageCallback = Events.UserMessageCallback.Start(OnUserMessage);
 }
