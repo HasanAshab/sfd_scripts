@@ -262,7 +262,7 @@ private const float CRT_BOT_RESCUE_HP_TRIGGER     = 0.30f; // Ally HP% to trigge
 private const float CRT_BOT_RESCUE_HP_RELEASE     = 0.80f; // Ally HP% to leave Rescue mode
 private const float CRT_BOT_AVOID_ENEMY_RANGE     = 80f;   // Enemy detection radius for path-node avoidance
 private const float CRT_BOT_M60_RANGE             = 55f;   // Switch to M60 if an enemy is within this range (otherwise Sniper)
-private const float CRT_BOT_GUN_SWITCH_DELAY      = 1700f; // Delay (ms) each time bot wants to switch gun mode
+private const float CRT_BOT_GUN_SWITCH_DELAY      = 1000f; // Delay (ms) each time bot wants to switch gun mode
 private const float CRT_BOT_OFFENSIVE_FIRE_CHANCE = 0.70f; // 70% → fire, 30% → avoid
 private const float CRT_BOT_FIRE_ACCURACY         = 0.75f; // 75% accuracy (random aim spread when missing)
 private const float CRT_BOT_AIM_SPREAD_MAX        = 0.45f; // Max aim angle error (radians) at 0% accuracy
@@ -6934,6 +6934,7 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     
     // Switch gun if needed: each time bot wants to switch, wait CRT_BOT_GUN_SWITCH_DELAY ms first
     bool currentSniper = cartTitanGunIsSniper.ContainsKey(botId) && cartTitanGunIsSniper[botId];
+    bool isSwitchingGun = false;
     if (useSniper != currentSniper)
     {
         bool pendingTarget;
@@ -6941,12 +6942,17 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
         {
             cartTitanBotPendingGunTarget[botId] = useSniper;
             cartTitanBotPendingGunSwitchTime[botId] = currentTime + CRT_BOT_GUN_SWITCH_DELAY;
+            isSwitchingGun = true;
         }
         else if (currentTime >= cartTitanBotPendingGunSwitchTime[botId])
         {
             CartTitanSwitchGun(botId, useSniper);
             cartTitanBotPendingGunTarget.Remove(botId);
             cartTitanBotPendingGunSwitchTime.Remove(botId);
+        }
+        else
+        {
+            isSwitchingGun = true;
         }
     }
     else
@@ -7010,6 +7016,10 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     
     // Wait until gun aim has smoothly aligned close to target before firing (within ~7 degrees)
     if (Math.Abs(desiredAngle - currentAngle) > 0.12f)
+        return;
+    
+    // Do not fire current gun while switching gun modes
+    if (isSwitchingGun)
         return;
     
     if (!isSniper)
