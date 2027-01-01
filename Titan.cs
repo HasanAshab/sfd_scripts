@@ -222,13 +222,13 @@ private const float CART_GUN_ENERGY_PER_BULLET_SNIPER = 0.35f;  //35% per bullet
 // Cart Titan Air Gun (replaces M60)
 private const float CART_AIR_RANGE = 80f;
 private const float CART_AIR_HALF_ANGLE = 0.22f;        // radians, cone width
-private const float CART_AIR_PUSH_NEAR = 11f;           // point blank
-private const float CART_AIR_PUSH_FAR = 3f;             // max range
+private const float CART_AIR_PUSH_NEAR = 7.7f;           // point blank
+private const float CART_AIR_PUSH_FAR = 2.1f;             // max range
 private const float CART_AIR_DIST_CURVE = 1.6f;         // higher = force drops off faster
-private const float CART_AIR_SPEED_INFLUENCE = 1f;      // 0 = ignore target speed
+private const float CART_AIR_SPEED_INFLUENCE = 0.7f;      // 0 = ignore target speed
 private const float CART_AIR_SPEED_MIN_MULT = 0.5f;
 private const float CART_AIR_SPEED_MAX_MULT = 1.8f;
-private const float CART_AIR_ENERGY_PER_SEC = 0.25f;    // fraction of max energy
+private const float CART_AIR_ENERGY_PER_SEC = 0.5f;    // fraction of max energy
 private const float CART_AIR_TICK = 50f;                // matches OnUpdate interval
 private const float CART_AIR_BODY_PAD = 3.5f;             // body width tolerance
 
