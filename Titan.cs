@@ -264,7 +264,11 @@ private const float CRT_BOT_AVOID_ENEMY_RANGE     = 80f;   // Enemy detection ra
 private const float CRT_BOT_M60_RANGE             = 55f;   // Switch to M60 if an enemy is within this range (otherwise Sniper)
 private const float CRT_BOT_GUN_SWITCH_DELAY      = 1000f; // Delay (ms) each time bot wants to switch gun mode
 private const float CRT_BOT_OFFENSIVE_FIRE_CHANCE = 0.70f; // 70% → fire, 30% → avoid
-private const float CRT_BOT_FIRE_ACCURACY         = 0.75f; // 75% accuracy (random aim spread when missing)
+private const float CRT_BOT_FIRE_ACCURACY         = 0.75f; // Base accuracy (unused when distance scaling is active)
+private const float CRT_BOT_ACC_NEAR_DIST         = 60f;   // Distance for max accuracy
+private const float CRT_BOT_ACC_FAR_DIST          = 300f;  // Distance for min accuracy
+private const float CRT_BOT_ACC_NEAR              = 0.95f; // Accuracy at or closer than CRT_BOT_ACC_NEAR_DIST
+private const float CRT_BOT_ACC_FAR               = 0.3f; // Accuracy at or farther than CRT_BOT_ACC_FAR_DIST
 private const float CRT_BOT_AIM_SPREAD_MAX        = 0.45f; // Max aim angle error (radians) at 0% accuracy
 
 // Titan size range
@@ -7055,8 +7059,13 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
         return; // Wall/ground in the way!
     }
     
+    // Scale accuracy based on distance to target (closer = higher accuracy)
+    float targetDist = Vector2.Distance(muzzlePos, enemyPos);
+    float accT = MathHelper.Clamp((targetDist - CRT_BOT_ACC_NEAR_DIST) / (CRT_BOT_ACC_FAR_DIST - CRT_BOT_ACC_NEAR_DIST), 0f, 1f);
+    float shotAccuracy = CRT_BOT_ACC_NEAR + (CRT_BOT_ACC_FAR - CRT_BOT_ACC_NEAR) * accT;
+    
     // Apply accuracy spread if accuracy < 100%
-    if (CRT_BOT_FIRE_ACCURACY < 1f && rnd.NextDouble() > CRT_BOT_FIRE_ACCURACY)
+    if (shotAccuracy < 1f && rnd.NextDouble() > shotAccuracy)
     {
         float spread = (float)((rnd.NextDouble() * 2.0 - 1.0) * CRT_BOT_AIM_SPREAD_MAX);
         float cosS = (float)Math.Cos(spread);
