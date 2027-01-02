@@ -219,6 +219,13 @@ private const float BEAST_TITAN_ENERGY_RECHARGE_BONUS = 1.10f;  // +110% energy 
 private const float CART_GUN_ENERGY_PER_BULLET_M60 = 0.06f;    // 6% per bullet
 private const float CART_GUN_ENERGY_PER_BULLET_SNIPER = 0.35f;  //35% per bullet
 
+// Cart Titan sniper laser sight (shown for both humans and bots in Sniper mode)
+private const float CART_SNIPER_LASER_RANGE = 600f;
+private const float CART_SNIPER_LASER_STEP = 10f;
+private const string CART_SNIPER_LASER_TEXT = ".";
+private const float CART_SNIPER_LASER_SCALE = 0.85f;
+private const float CART_SNIPER_LASER_OFFSET_Y = 2f;
+
 // Cart Titan Air Gun (replaces M60)
 private const float CART_AIR_RANGE = 80f;
 private const float CART_AIR_HALF_ANGLE = 0.22f;        // radians, cone width
@@ -372,6 +379,7 @@ private Dictionary<int, float> cartTitanGunAimAngle = new Dictionary<int, float>
 private Dictionary<int, float> cartTitanAimUpHoldTime = new Dictionary<int, float>(); // Duration JUMP held for aim up
 private Dictionary<int, float> cartTitanAimDownHoldTime = new Dictionary<int, float>(); // Duration CROUCH held for aim down
 private Dictionary<int, IObjectText> cartTitanCrosshair = new Dictionary<int, IObjectText>(); // '+' crosshair text
+private Dictionary<int, List<IObjectText>> cartTitanLaserDots = new Dictionary<int, List<IObjectText>>(); // Red laser sight dots (Sniper mode)
 private Dictionary<int, float> cartTitanLastBulletFireTime = new Dictionary<int, float>(); // Throttle bullet fire & energy cost
 private Dictionary<int, float> cartAirNextFallTime = new Dictionary<int, float>(); // key = victim
 private Dictionary<int, float> cartAirNextSoundTime = new Dictionary<int, float>(); // key = titan
@@ -5846,6 +5854,7 @@ private void CartTitanCreateGunPipe(IPlayer cartTitan, int cartTitanId)
 
 private void CartTitanDestroyGunPipe(int cartTitanId)
 {
+    CartTitanDestroySniperLaser(cartTitanId);
     if (cartTitanGunPipe.ContainsKey(cartTitanId))
     {
         IObject pipeObj = cartTitanGunPipe[cartTitanId];
@@ -5860,6 +5869,10 @@ private void CartTitanDestroyGunPipe(int cartTitanId)
 private void CartTitanSwitchGun(int cartTitanId, bool toSniper)
 {
     cartTitanGunIsSniper[cartTitanId] = toSniper;
+    if (!toSniper)
+    {
+        CartTitanDestroySniperLaser(cartTitanId);
+    }
     if (cartTitanCrosshair.ContainsKey(cartTitanId))
     {
         IObjectText ch = cartTitanCrosshair[cartTitanId];
@@ -6054,6 +6067,78 @@ private void CartTitanDestroyCrosshair(int cartTitanId)
     }
 }
 
+private void CartTitanUpdateSniperLaser(int cartTitanId, Vector2 muzzlePos, Vector2 aimDirection)
+{
+    Vector2 maxEnd = muzzlePos + aimDirection * CART_SNIPER_LASER_RANGE;
+    RayCastInput rcInput = new RayCastInput(true)
+    {
+        ClosestHitOnly = true,
+        ProjectileHit = RayCastFilterMode.True
+    };
+    RayCastResult[] hits = Game.RayCast(muzzlePos, maxEnd, rcInput);
+    bool hitSomething = hits.Length > 0 && hits[0].Hit;
+    Vector2 endPos = hitSomething ? hits[0].Position : maxEnd;
+    float length = Vector2.Distance(muzzlePos, endPos);
+
+    List<IObjectText> dots;
+    if (!cartTitanLaserDots.TryGetValue(cartTitanId, out dots))
+    {
+        dots = new List<IObjectText>();
+        cartTitanLaserDots[cartTitanId] = dots;
+    }
+
+    int count = (int)(length / CART_SNIPER_LASER_STEP);
+    int used = 0;
+    Color beamColor = new Color(255, 30, 30);
+
+    for (int i = 1; i <= count; i++)
+    {
+        Vector2 pos = muzzlePos + aimDirection * (i * CART_SNIPER_LASER_STEP) + new Vector2(0f, CART_SNIPER_LASER_OFFSET_Y);
+        SetCartTitanLaserDot(dots, used++, pos, beamColor, CART_SNIPER_LASER_SCALE);
+    }
+
+    if (hitSomething)
+    {
+        Vector2 hitDotPos = endPos + new Vector2(0f, CART_SNIPER_LASER_OFFSET_Y);
+        SetCartTitanLaserDot(dots, used++, hitDotPos, new Color(255, 0, 0), CART_SNIPER_LASER_SCALE * 1.6f);
+    }
+
+    for (int i = dots.Count - 1; i >= used; i--)
+    {
+        if (dots[i] != null && !dots[i].IsRemoved) dots[i].Remove();
+        dots.RemoveAt(i);
+    }
+}
+
+private void SetCartTitanLaserDot(List<IObjectText> dots, int index, Vector2 pos, Color color, float scale)
+{
+    if (index >= dots.Count) dots.Add(null);
+
+    IObjectText dot = dots[index];
+    if (dot == null || dot.IsRemoved)
+    {
+        dot = (IObjectText)Game.CreateObject("Text", pos);
+        if (dot == null) return;
+        dot.SetText(CART_SNIPER_LASER_TEXT);
+        dot.SetTextAlignment(TextAlignment.Middle);
+        dots[index] = dot;
+    }
+    dot.SetWorldPosition(pos);
+    dot.SetTextColor(color);
+    dot.SetTextScale(scale);
+}
+
+private void CartTitanDestroySniperLaser(int cartTitanId)
+{
+    List<IObjectText> dots;
+    if (!cartTitanLaserDots.TryGetValue(cartTitanId, out dots)) return;
+    foreach (IObjectText dot in dots)
+    {
+        if (dot != null && !dot.IsRemoved) dot.Remove();
+    }
+    cartTitanLaserDots.Remove(cartTitanId);
+}
+
 // Per-tick update for Cart Titan
 private void CartTitanUpdate(IPlayer player, int playerId, float currentTime)
 {
@@ -6210,6 +6295,7 @@ private void CartTitanUpdateAimFast(IPlayer player, int playerId, Vector2 player
     {
         cartTitanGunPipe.Remove(playerId);
         CartTitanDestroyCrosshair(playerId);
+        CartTitanDestroySniperLaser(playerId);
         return;
     }
     
@@ -6293,6 +6379,16 @@ private void CartTitanUpdateAimFast(IPlayer player, int playerId, Vector2 player
             cartTitanCrosshair.Remove(playerId);
             CartTitanCreateCrosshair(playerId, aimTarget);
         }
+    }
+    
+    // Update red sniper laser sight for both humans and bots
+    if (isSniper)
+    {
+        CartTitanUpdateSniperLaser(playerId, gunPos + aimDirection * 10f, aimDirection);
+    }
+    else
+    {
+        CartTitanDestroySniperLaser(playerId);
     }
 }
 
@@ -7211,6 +7307,9 @@ private void CleanupCartTitanData(int playerId)
     
     // Destroy crosshair
     CartTitanDestroyCrosshair(playerId);
+    
+    // Destroy sniper laser sight
+    CartTitanDestroySniperLaser(playerId);
     
     // Destroy back object
     if (cartTitanBackObject.ContainsKey(playerId))
