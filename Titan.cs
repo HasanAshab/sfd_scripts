@@ -694,7 +694,7 @@ public void InitializeTitanDistribution(TriggerArgs args)
     GiveStrengthBoostToHumanoidTitans();
     
     // Spawn one permanent nurse each for Team 1 and Team 2
-    SpawnInitialTeamNurses(Game.GetPlayers());
+    // SpawnInitialTeamNurses(Game.GetPlayers());
 }
 
 private void GiveStrengthBoostToHumanoidTitans()
