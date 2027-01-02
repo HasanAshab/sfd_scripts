@@ -6071,14 +6071,57 @@ private void CartTitanDestroyCrosshair(int cartTitanId)
 private void CartTitanUpdateSniperLaser(int cartTitanId, Vector2 muzzlePos, Vector2 aimDirection)
 {
     Vector2 maxEnd = muzzlePos + aimDirection * CART_SNIPER_LASER_RANGE;
-    RayCastInput rcInput = new RayCastInput(true)
+    RayCastInput rcInput = new RayCastInput(false)
     {
-        ClosestHitOnly = true,
+        ClosestHitOnly = false,
+        IncludeOverlap = false,
         ProjectileHit = RayCastFilterMode.True
     };
     RayCastResult[] hits = Game.RayCast(muzzlePos, maxEnd, rcInput);
-    bool hitSomething = hits.Length > 0 && hits[0].Hit;
-    Vector2 endPos = hitSomething ? hits[0].Position : maxEnd;
+
+    int pipeId = -1;
+    IObject pipeObj;
+    if (cartTitanGunPipe.TryGetValue(cartTitanId, out pipeObj) && pipeObj != null && !pipeObj.IsRemoved)
+        pipeId = pipeObj.UniqueID;
+
+    int backId = -1;
+    IObject backObj;
+    if (cartTitanBackObject.TryGetValue(cartTitanId, out backObj) && backObj != null && !backObj.IsRemoved)
+        backId = backObj.UniqueID;
+
+    bool hitSomething = false;
+    float bestFraction = float.MaxValue;
+    Vector2 endPos = maxEnd;
+
+    foreach (RayCastResult r in hits)
+    {
+        if (!r.Hit || r.Fraction >= bestFraction) continue;
+
+        if (r.IsPlayer)
+        {
+            // Ignore self and players that bullets pass through (dead, removed, rolling, diving)
+            if (r.ObjectID == cartTitanId) continue;
+            IPlayer p = Game.GetPlayer(r.ObjectID);
+            if (p == null || p.IsDead || p.IsRemoved || p.IsRolling || p.IsDiving) continue;
+        }
+        else
+        {
+            if (r.ObjectID == pipeId || r.ObjectID == backId) continue;
+            if (r.HitObject != null)
+            {
+                if (r.HitObject.IsRemoved) continue;
+
+                // Only stop on objects that actually absorb/stop projectiles
+                CollisionFilter filter = r.HitObject.GetCollisionFilter();
+                if (!filter.ProjectileHit || !filter.AbsorbProjectile) continue;
+            }
+        }
+
+        bestFraction = r.Fraction;
+        endPos = r.Position;
+        hitSomething = true;
+    }
+
     float length = Vector2.Distance(muzzlePos, endPos);
 
     List<IObjectText> dots;
