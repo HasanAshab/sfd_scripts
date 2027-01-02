@@ -218,12 +218,13 @@ private const float BEAST_TITAN_ENERGY_RECHARGE_BONUS = 1.10f;  // +110% energy 
 // Cart Titan uphead gun energy costs
 private const float CART_GUN_ENERGY_PER_BULLET_M60 = 0.06f;    // 6% per bullet
 private const float CART_GUN_ENERGY_PER_BULLET_SNIPER = 0.35f;  //35% per bullet
+private const float CART_SNIPER_BULLET_SPEED = 0.35f;          // 1 = normal, 0.6 = 60% speed
 
 // Cart Titan sniper laser sight (shown for both humans and bots in Sniper mode)
 private const float CART_SNIPER_LASER_RANGE = 600f;
-private const float CART_SNIPER_LASER_STEP = 10f;
+private const float CART_SNIPER_LASER_STEP = 1f;
 private const string CART_SNIPER_LASER_TEXT = ".";
-private const float CART_SNIPER_LASER_SCALE = 0.85f;
+private const float CART_SNIPER_LASER_SCALE = 0.5f;
 private const float CART_SNIPER_LASER_OFFSET_Y = 2f;
 
 // Cart Titan Air Gun (replaces M60)
@@ -6089,7 +6090,7 @@ private void CartTitanUpdateSniperLaser(int cartTitanId, Vector2 muzzlePos, Vect
 
     int count = (int)(length / CART_SNIPER_LASER_STEP);
     int used = 0;
-    Color beamColor = new Color(255, 30, 30);
+    Color beamColor = new Color(252, 157, 157);
 
     for (int i = 1; i <= count; i++)
     {
@@ -6434,7 +6435,12 @@ private void CartTitanUpdateOffensive(IPlayer player, int playerId, float curren
         cartTitanLastBulletFireTime[playerId] = currentTime;
         
         Vector2 muzzlePos = gunPos + aimDirection * 10f;
-        Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDirection, ProjectilePowerup.Fire);
+        IProjectile proj = Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDirection, ProjectilePowerup.Fire);
+        if (proj != null)
+        {
+            proj.PowerupFireActive = true;
+            proj.Velocity *= CART_SNIPER_BULLET_SPEED;
+        }
         Game.PlaySound("Sniper", muzzlePos);
         
         PlayerModifiers fireMods = player.GetModifiers();
@@ -7173,7 +7179,12 @@ private void CrtBotTickOffensive(IPlayer bot, int botId, float currentTime, Vect
     
     // Fire & play sound!
     cartTitanLastBulletFireTime[botId] = currentTime;
-    Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDir, ProjectilePowerup.Fire);
+    IProjectile proj = Game.SpawnProjectile(ProjectileItem.SNIPER, muzzlePos, aimDir, ProjectilePowerup.Fire);
+    if (proj != null)
+    {
+        proj.PowerupFireActive = true;
+        proj.Velocity *= CART_SNIPER_BULLET_SPEED;
+    }
     Game.PlaySound("Sniper", muzzlePos);
     
     crtMods.CurrentEnergy = Math.Max(0f, crtMods.CurrentEnergy - energyCost);
